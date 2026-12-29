@@ -125,8 +125,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!link) return;
         try {
             const user = await apiFetch('/api/session');
-            if (user.id) { link.textContent = 'حساب کاربری'; link.href = '/account'; } else { link.textContent = 'ورود / ثبت نام'; link.href = '/login'; }
-        } catch { link.textContent = 'ورود / ثبت نام'; link.href = '/login'; }
+            if (user.id) { link.textContent = 'حساب کاربری'; link.href = '/account'; } else { link.textContent = 'ورود / ثبت‌نام'; link.href = '/login'; }
+        } catch { link.textContent = 'ورود / ثبت‌نام'; link.href = '/login'; }
     }
     updateLoginStatus();
 
@@ -216,7 +216,7 @@ async function loadHomeProducts() {
     try {
         const data = await getCatalog();
         const specials = data.filter(p => p.is_special || Number(p.discount)>0).slice(0,4);
-        function card(p, css) { return `<a href="/product/${Number(p.id)}" class="${css}"><img loading="lazy" src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}"><div class="sb-card-body"><h3>${escapeHtml(p.name)}</h3><div class="sb-card-bottom"><span class="sb-card-price">${priceOf(p).toLocaleString('fa-IR')} تومان</span><span class="sb-card-cta">مشاهده ←</span></div></div></a>`; }
+        function card(p, css) { return `<a href="/product/${Number(p.id)}" class="${css}"><img loading="lazy" src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}"><div class="sb-card-body"><h3>${escapeHtml(p.name)}</h3><div class="sb-card-bottom"><span class="sb-card-price">${priceOf(p).toLocaleString('fa-IR')} تومان</span><span class="sb-card-cta" aria-hidden="true">←</span></div></div></a>`; }
         superSellContainer.innerHTML = specials.length ? specials.map((p,i)=>card(p,i===0?'super-sell-item-1':i===specials.length-1?'super-sell-item-2':'super-sell-item')).join(''):'<p>در حال حاضر محصول ویژه‌ای موجود نیست.</p>';
         document.querySelectorAll('[data-home-category]').forEach(container => {
             container.querySelectorAll('.item, .home-catalog-message, .sb-loading').forEach(el=>el.remove());
@@ -1569,7 +1569,7 @@ async function loadCategoryPage(category, containerId) {
                 <div class="card-body">
                     <h3>${escapeHtml(p.name)}</h3>
                     <span class="category-price">${priceOf(p).toLocaleString('fa-IR')} تومان</span>
-                    <span class="view-btn">مشاهده و خرید</span>
+                    <span class="view-btn" aria-hidden="true">←</span>
                 </div>
             </a>
         `).join('');
