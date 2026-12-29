@@ -116,3 +116,9 @@ starbox/
 **Developer:** The3ePe1r  
 **License:** MIT
 ```
+
+## Production database (Supabase)
+
+Configure `DATABASE_URL` with the Supabase transaction-pooler PostgreSQL connection for a restricted application login. The app uses the private `starbucks` schema. Set `SECRET_KEY` and `STARBUCKS_ADMIN_PASSWORD` in deployment environment variables; never commit them. Configure a newly rotated `GAPGPT_API_KEY` only if the optional chat feature is needed.
+
+Provision the schema and restore data before deployment. `STARBUCKS_INIT_DB=1` is only for local development or an explicitly empty database; do not set it in production. Private legacy snapshots must be kept outside the repository. `scripts/import_legacy_sqlite.py` imports a snapshot into an empty database; catalog-only is the default, and imported account passwords are disabled when restoring private records.

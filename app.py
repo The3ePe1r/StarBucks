@@ -8,7 +8,6 @@ from flask_login import (
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from datetime import datetime
-import pymysql
 import os
 import random
 import string
@@ -17,16 +16,31 @@ import openai
 
 app = Flask(__name__, static_folder='static', static_url_path='/static')
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', secrets.token_urlsafe(32))
-mysql_url = URL.create(
-    drivername="mysql+pymysql",
-    username=os.environ["MYSQL_USER"],
-    password=os.environ["MYSQL_PASSWORD"],
-    host=os.environ["MYSQL_HOST"],
-    port=int(os.environ.get("MYSQL_PORT", "3306")),
-    database=os.environ["MYSQL_DATABASE"],
-)
-
-app.config["SQLALCHEMY_DATABASE_URI"] = mysql_url
+database_url = os.environ.get("DATABASE_URL")
+if database_url:
+    # Supabase uses PostgreSQL; keep the explicit driver, TLS and pooler provided in the URI.
+    if database_url.startswith("postgres://"):
+        database_url = "postgresql+psycopg://" + database_url[len("postgres://"):]
+    elif database_url.startswith("postgresql://"):
+        database_url = "postgresql+psycopg://" + database_url[len("postgresql://"):]
+else:
+    # Retain the legacy connection for recovery/local development, not as a silent fallback on errors.
+    database_url = URL.create(
+        drivername="mysql+pymysql",
+        username=os.environ["MYSQL_USER"],
+        password=os.environ["MYSQL_PASSWORD"],
+        host=os.environ["MYSQL_HOST"],
+        port=int(os.environ.get("MYSQL_PORT", "3306")),
+        database=os.environ["MYSQL_DATABASE"],
+    )
+app.config["SQLALCHEMY_DATABASE_URI"] = database_url
+if isinstance(database_url, str) and database_url.startswith("postgresql+"):
+    from sqlalchemy.pool import NullPool
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+        "poolclass": NullPool,
+        "connect_args": {"connect_timeout": 10, "prepare_threshold": None},
+        "execution_options": {"schema_translate_map": {None: "starbucks"}},
+    }
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['REMEMBER_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_HTTPONLY'] = True
@@ -52,9 +66,12 @@ def api_chat():
         return jsonify(success=False, error='پیام را وارد کنید.'), 400
     
     try:
+        api_key = os.environ.get("GAPGPT_API_KEY")
+        if not api_key:
+            return jsonify(success=False, error="سرویس هوش مصنوعی هنوز تنظیم نشده است."), 503
         client = openai.OpenAI(
             base_url="https://gapgpt.app/api/v1",  # آدرس API GapGPT
-            api_key="sk-h7th5JNRgGK4aOwdKsIp7ZRQmmDcM8BpaV2enoF42iM1rzUz"
+            api_key=api_key
         )
         
         # اطلاعات محصولات
@@ -569,7 +586,8 @@ def admin_required():
 def api_admin_login():
     data = request.get_json()
     password = data.get('password', '')
-    if password == ADMIN_PANEL_PASSWORD:
+    admin_password = os.environ.get("STARBUCKS_ADMIN_PASSWORD")
+    if admin_password and isinstance(password, str) and secrets.compare_digest(password, admin_password):
         session['admin_authenticated'] = True
         return jsonify(success=True, token='session')
     return jsonify(success=False), 401
@@ -800,7 +818,8 @@ def init_db():
             db.session.add_all(products)
         db.session.commit()
 
-init_db() 
+if os.environ.get("STARBUCKS_INIT_DB") == "1":
+    init_db()
 
 if __name__ == '__main__':
     app.run(debug=os.environ.get('FLASK_DEBUG') == '1', host='0.0.0.0', port=5000)
