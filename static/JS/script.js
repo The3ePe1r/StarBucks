@@ -2,15 +2,37 @@
 const API_BASE = '';
 
 async function apiFetch(url, options = {}) {
-    const res = await fetch(API_BASE + url, {
-        headers: { 'Content-Type': 'application/json', ...options.headers },
-        ...options
+    const sessionLookup = url === '/api/session';
+    const res = await fetch(API_BASE + (sessionLookup ? '/api/user' : url), {
+        ...options,
+        credentials: 'same-origin',
+        headers: { ...(options.body !== undefined ? {'Content-Type':'application/json'} : {}), ...options.headers }
     });
-    if (res.status === 401) {
+    if (sessionLookup && (res.redirected || res.status===401 || !res.headers.get('content-type')?.includes('application/json'))) return {};
+    if (res.status === 401 || (res.redirected && new URL(res.url).pathname === '/login')) {
+        if (sessionLookup) return {};
         window.location.href = '/login';
         throw new Error('Unauthorized');
     }
-    return res.json();
+    try { return await res.json(); }
+    catch { throw new Error(`خطا در دریافت پاسخ (${res.status})`); }
+}
+
+function imageUrl(name) {
+    name = ({'item3.png':'item3.webp','item4.png':'item4.webp','item7.png':'item7.webp','item8.png':'item8.webp'})[name] || name;
+    return typeof name === 'string' && /^[a-zA-Z0-9_.-]+$/.test(name) && !name.includes('..') ? '/images/' + encodeURIComponent(name) : '/images/image.png';
+}
+function priceOf(product) {
+    const price=Number(product.price)||0, discount=Math.max(0,Math.min(100,Number(product.discount)||0));
+    return Math.max(0,price-Math.floor(price*discount/100));
+}
+let catalogPromise;
+function getCatalog() {
+    if (!catalogPromise) catalogPromise=apiFetch('/api/products').then(data=>{
+        if (!Array.isArray(data)) throw new Error(data?.error||'خطا در بارگذاری محصولات');
+        return data;
+    }).catch(error=>{catalogPromise=null;throw error;});
+    return catalogPromise;
 }
 
 function escapeHtml(text) {
@@ -43,31 +65,14 @@ function showConfirmModal(message) {
 function showToast(message, duration = 3000) {
     const old = document.querySelector('.toast');
     if (old) old.remove();
-
     const toast = document.createElement('div');
     toast.className = 'toast';
-    toast.textContent = message;
+    toast.setAttribute('role','status');
+    toast.textContent = String(message ?? 'خطایی رخ داد.');
     document.body.appendChild(toast);
-
-    setTimeout(() => toast.classList.add('show'), 10);
-
-    setTimeout(() => {
-        toast.classList.remove('show');
-        setTimeout(() => toast.remove(), 350);
-    }, duration);
-}
-
-function showToast(message) {
-    return new Promise((resolve) => {
-        const msgEl = document.getElementById('alertModalMessage');
-        if (msgEl) msgEl.textContent = message;
-        const overlay = document.getElementById('alertModal');
-        if (!overlay) { alert(message); return resolve(); }
-        overlay.style.display = 'flex';
-        const okBtn = document.getElementById('alertOk');
-        const onOk = () => { overlay.style.display = 'none'; okBtn.removeEventListener('click', onOk); resolve(); };
-        okBtn.addEventListener('click', onOk);
-    });
+    requestAnimationFrame(() => toast.classList.add('show'));
+    setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(),350); },duration);
+    return Promise.resolve();
 }
 
 function showPasswordPrompt(message) {
@@ -115,53 +120,16 @@ document.querySelectorAll('.tab-button').forEach(button => {
 });
 
 document.addEventListener('DOMContentLoaded', () => {
-    const superSellContainer = document.getElementById('superSellContainer');
-    if (superSellContainer) {
-        let isDown = false, startX, scrollLeft;
-        superSellContainer.addEventListener('mousedown', (e) => {
-            isDown = true; superSellContainer.classList.add('active');
-            startX = e.pageX - superSellContainer.offsetLeft;
-            scrollLeft = superSellContainer.scrollLeft;
-            e.preventDefault();
-        });
-        superSellContainer.addEventListener('mouseleave', () => { isDown = false; superSellContainer.classList.remove('active'); });
-        superSellContainer.addEventListener('mouseup', () => { isDown = false; superSellContainer.classList.remove('active'); });
-        superSellContainer.addEventListener('mousemove', (e) => {
-            if (!isDown) return; e.preventDefault();
-            const x = e.pageX - superSellContainer.offsetLeft;
-            const walk = (x - startX) * 1.5;
-            superSellContainer.scrollLeft = scrollLeft - walk;
-        });
-        function adjustSuperSellLayout() {
-            const isMobile = window.innerWidth <= 768;
-            superSellContainer.style.display = 'flex'; superSellContainer.style.flexWrap = 'nowrap';
-            superSellContainer.style.overflowX = 'auto'; superSellContainer.style.whiteSpace = 'nowrap';
-            superSellContainer.querySelectorAll('.super-sell-item, .super-sell-item-1, .super-sell-item-2').forEach(item => {
-                item.style.display = 'inline-block'; item.style.verticalAlign = 'top';
-                item.style.whiteSpace = 'normal'; item.style.flexShrink = '0';
-                item.style.width = isMobile ? '280px' : '300px';
-                item.style.marginRight = isMobile ? '8px' : '10px';
-            });
-        }
-        adjustSuperSellLayout();
-        window.addEventListener('resize', adjustSuperSellLayout);
-    }
-});
-
-document.addEventListener('DOMContentLoaded', () => {
     async function updateLoginStatus() {
         const link = document.getElementById('loginStatusLink');
         if (!link) return;
         try {
-            const user = await apiFetch('/api/user');
-            if (user.id) { link.textContent = 'حساب کاربری'; link.href = '/account'; }
+            const user = await apiFetch('/api/session');
+            if (user.id) { link.textContent = 'حساب کاربری'; link.href = '/account'; } else { link.textContent = 'ورود / ثبت نام'; link.href = '/login'; }
         } catch { link.textContent = 'ورود / ثبت نام'; link.href = '/login'; }
     }
     updateLoginStatus();
 
-    if (window.location.pathname.includes('/login')) {
-        apiFetch('/api/user').then(user => { if (user.id) window.location.href = '/home'; }).catch(() => {});
-    }
 
     const signupForm = document.getElementById('signupForm');
     if (signupForm) {
@@ -173,8 +141,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const confirm = document.getElementById('signupConfirmPassword').value;
             if (!name || !email || !password || !confirm) return showToast('لطفاً تمام فیلدها را پر کنید.');
             if (password !== confirm) return showToast('رمز عبور و تکرار آن مطابقت ندارند!');
-            if (password.length < 5) return showToast('رمز عبور باید حداقل ۵ حرف باشد.');
-            const data = await apiFetch('/api/signup', { method: 'POST', body: JSON.stringify({ name, email, password, confirm_password: confirm }) });
+            if (password.length < 5) return showToast('رمز عبور باید حداقل ۵ کاراکتر باشد.');
+            try { const data = await apiFetch('/api/signup', { method: 'POST', body: JSON.stringify({ name, email, password, confirm_password: confirm }) });
             if (data.success) {
                 await showToast('ثبت‌نام با موفقیت انجام شد! حالا وارد شوید.');
                 // محصول رو نگه می‌داریم تا بعد از لاگین ثبت بشه
@@ -182,7 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     window.location.href = '/login';
                 }, 1800);
             }
-            else await showToast(data.error || 'خطا در ثبت‌نام');
+            else await showToast(data.error || 'خطا در ثبت‌نام'); } catch { await showToast('خطا در ارتباط با سرور؛ دوباره تلاش کنید.'); }
         });
     }
 
@@ -234,8 +202,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const sure = await showConfirmModal('آیا از خروج از حساب کاربری خود مطمئن هستید؟');
             if (sure) {
                 try { await fetch('/api/logout'); } catch (err) {}
-                localStorage.clear();
-                sessionStorage.clear();
+                localStorage.removeItem('pendingProductId');
+                sessionStorage.removeItem('adminToken');
                 window.location.replace('/login');
             }
         });
@@ -245,40 +213,36 @@ document.addEventListener('DOMContentLoaded', () => {
 async function loadHomeProducts() {
     const superSellContainer = document.getElementById('superSellContainer');
     if (!superSellContainer) return;
-    const data = await apiFetch('/api/products');
-    const specialIds = [5, 7, 2, 3, 4, 8];
-    const specials = specialIds.map(id => data.find(p => p.id === id)).filter(Boolean);
-
-    superSellContainer.innerHTML = specials.map((p, index) => {
-        let extraClass = '';
-        if (index === 0) extraClass = 'super-sell-item-1';
-        else if (index === specials.length - 1) extraClass = 'super-sell-item-2';
-        else extraClass = 'super-sell-item';
-
-        return `
-            <a href="/product/${p.id}" class="${extraClass}">
-                <img src="/images/${p.image}" alt="${p.name}">
-                <h1>${p.name}</h1>
-                <h1>قیمت: ${p.price.toLocaleString()} تومان</h1>
-            </a>
-        `;
-    }).join('');
+    try {
+        const data = await getCatalog();
+        const specials = data.filter(p => p.is_special || Number(p.discount)>0).slice(0,4);
+        function card(p, css) { return `<a href="/product/${Number(p.id)}" class="${css}"><img loading="lazy" src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}"><div class="sb-card-body"><h3>${escapeHtml(p.name)}</h3><div class="sb-card-bottom"><span class="sb-card-price">${priceOf(p).toLocaleString('fa-IR')} تومان</span><span class="sb-card-cta">مشاهده ←</span></div></div></a>`; }
+        superSellContainer.innerHTML = specials.length ? specials.map((p,i)=>card(p,i===0?'super-sell-item-1':i===specials.length-1?'super-sell-item-2':'super-sell-item')).join(''):'<p>در حال حاضر محصول ویژه‌ای موجود نیست.</p>';
+        document.querySelectorAll('[data-home-category]').forEach(container => {
+            container.querySelectorAll('.item, .home-catalog-message, .sb-loading').forEach(el=>el.remove());
+            const products=data.filter(p=>p.category===container.dataset.homeCategory).slice(0,4);
+            container.insertAdjacentHTML('beforeend',products.length?products.map(p=>card(p,'item')).join(''):'<p class="home-catalog-message">محصولی موجود نیست.</p>');
+        });
+    } catch (error) {
+        superSellContainer.innerHTML='<p>بارگذاری محصولات ناموفق بود. لطفاً صفحه را دوباره باز کنید.</p>';
+        document.querySelectorAll('[data-home-category] .item').forEach(el=>el.remove());
+    }
 }
-if (window.location.pathname.includes('/home')) loadHomeProducts();
+if (window.location.pathname === '/home') loadHomeProducts();
 
 const searchInput = document.getElementById('searchInput');
 const searchResultsContainer = document.getElementById('searchResults');
 if (searchInput && searchResultsContainer) {
     let productsCache = [];
-    apiFetch('/api/products').then(data => productsCache = data);
+    getCatalog().then(data => { productsCache=data; if (searchInput.value.trim()) searchInput.dispatchEvent(new Event('input')); }).catch(()=>{searchResultsContainer.textContent='بارگذاری محصولات ناموفق بود.';});
     searchInput.addEventListener('input', () => {
         const term = searchInput.value.trim().toLowerCase();
         if (!term) { searchResultsContainer.innerHTML = ''; searchResultsContainer.style.display = 'none'; return; }
         const results = productsCache.filter(p => p.name.toLowerCase().includes(term));
         searchResultsContainer.innerHTML = results.length ? results.map(p => `
             <a href="/product/${p.id}" class="search-result-item">
-                <img src="/images/${p.image}" alt="${p.name}" class="product-thumbnail">
-                <span>${p.name} - ${p.price.toLocaleString()} تومان</span>
+                <img src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}" class="product-thumbnail">
+                <span>${escapeHtml(p.name)} - ${priceOf(p).toLocaleString('fa-IR')} تومان</span>
             </a>
         `).join('') : '<div class="no-results">نتیجه‌ای یافت نشد.</div>';
         searchResultsContainer.style.display = 'block';
@@ -297,14 +261,14 @@ if (window.location.pathname.includes('/product/')) {
         if (!productId) return;
 
         let currentUserId = null;
-        try { const user = await apiFetch('/api/user'); currentUserId = user.id; } catch (e) {}
+        try { const user = await apiFetch('/api/session'); currentUserId = user.id || null; } catch (e) {}
 
         try {
-            const product = await fetch('/api/product/' + productId).then(r => r.json());
+            const product = await apiFetch('/api/product/' + productId); if(!product || !product.id) throw new Error(product?.error || 'محصول پیدا نشد');
 
             document.getElementById('productName').textContent = product.name;
             document.getElementById('productDetailName').textContent = product.name;
-            document.getElementById('productImage').src = '/images/' + product.image;
+            document.getElementById('productImage').src = imageUrl(product.image);
 
             const shortDesc = document.getElementById('shortDescription');
             if (shortDesc) shortDesc.textContent = product.short_description || '';
@@ -328,7 +292,7 @@ if (window.location.pathname.includes('/product/')) {
             const buyBtn = document.getElementById('buyButton');
 
             if (discount > 0) {
-                finalPrice = originalPrice - (originalPrice * discount / 100);
+                finalPrice = priceOf(product);
                 if (discountBadge) discountBadge.style.display = 'flex';
                 if (originalPriceSpan) originalPriceSpan.textContent = toPersianPrice(originalPrice) + ' تومان';
                 if (discountPercentSpan) discountPercentSpan.textContent = Math.round(discount) + '٪';
@@ -339,7 +303,7 @@ if (window.location.pathname.includes('/product/')) {
             }
 
             if (buyBtn) {
-                buyBtn.setAttribute('data-product-id', product.id);
+                buyBtn.setAttribute('data-product-id', product.id); buyBtn.disabled=false;
                 buyBtn.setAttribute('data-product-name', product.name);
                 buyBtn.setAttribute('data-product-price', toPersianPrice(finalPrice) + ' تومان');
             }
@@ -372,7 +336,7 @@ if (window.location.pathname.includes('/product/')) {
                 list.innerHTML = reviews.map(r => `
                     <div class="review db-review">
                         <div class="review-author"><img src="/images/user.png" alt="کاربر"><span>${escapeHtml(r.user_name)}</span></div>
-                        <div class="review-content"><p>${escapeHtml(r.content)}</p><span class="review-date">${r.date}</span></div>
+                        <div class="review-content"><p>${escapeHtml(r.content)}</p><span class="review-date">${escapeHtml(r.date)}</span></div>
                         ${r.user_id === currentUserId ? `<button class="delete-own-review-btn" data-review-id="${r.id}" style="background:#e74c3c; color:white; border:none; padding:5px 10px; border-radius:6px; cursor:pointer; margin-top:5px;">🗑️ حذف</button>` : ''}
                     </div>
                 `).join('');
@@ -448,17 +412,14 @@ if (window.location.pathname.includes('/product/')) {
                     } else {
                         await showToast(data.error || 'خطا در افزودن به سبد');
                     }
-                } catch (err) {
-                    localStorage.setItem('pendingProductId', productId);
-                    showToast('شما وارد حساب کاربری خود نشده‌اید. لطفاً ابتدا وارد شوید.');
-                    setTimeout(() => {
-                        window.location.href = '/login';
-                    }, 1800);
-                }
+                } catch (err) { showToast('خطا در ارتباط با سرور؛ دوباره تلاش کنید.'); }
             });
 
         } catch (err) {
-            console.error('خطا در بارگذاری اطلاعات محصول:', err);
+            document.getElementById('productName').textContent='محصول در دسترس نیست';
+            document.getElementById('fullDescription').textContent='لطفاً دوباره تلاش کنید یا به فهرست محصولات برگردید.';
+            document.getElementById('buyButton')?.setAttribute('disabled','disabled');
+            document.getElementById('productImage').src='/images/image.png';
         }
     });
 }
@@ -480,7 +441,7 @@ if (window.location.pathname.includes('/account')) {
                 const tbody = document.getElementById('orderHistoryBody');
                 const noOrdersMsg = document.getElementById('noOrdersMessage');
                 if (tbody) {
-                    tbody.innerHTML = orders.map((o, i) => `<tr><td>${i+1}</td><td>${o.product_name}</td><td>${o.date}</td><td>${o.price}</td><td>${o.status}</td></tr>`).join('');
+                    tbody.innerHTML = orders.map((o, i) => `<tr><td>${i+1}</td><td>${escapeHtml(o.product_name)}</td><td>${escapeHtml(o.date)}</td><td>${escapeHtml(o.price)}</td><td>${escapeHtml(o.status)}</td></tr>`).join('');
                     if (noOrdersMsg) noOrdersMsg.style.display = orders.length ? 'none' : 'block';
                 }
             } catch (err) {}
@@ -492,7 +453,7 @@ if (window.location.pathname.includes('/account')) {
                 const sure = await showConfirmModal('سبد خرید پاک شود؟');
                 if (sure) {
                     const res = await apiFetch('/api/clear_cart', { method: 'POST' });
-                    alert(res.message);
+                    showToast(res.message || res.error || 'خطا');
                     if (res.success) loadOrders();
                 }
             });
@@ -502,9 +463,9 @@ if (window.location.pathname.includes('/account')) {
         if (changePasswordForm) {
             changePasswordForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
-                const current = document.getElementById('currentPassword').value.trim();
-                const newPass = document.getElementById('newPassword').value.trim();
-                const confirm = document.getElementById('confirmNewPassword').value.trim();
+                const current = document.getElementById('currentPassword').value;
+                const newPass = document.getElementById('newPassword').value;
+                const confirm = document.getElementById('confirmNewPassword').value;
                 if (!current || !newPass || !confirm) return showToast('همه فیلدها را پر کنید.');
                 const res = await apiFetch('/api/change_password', { method: 'POST', body: JSON.stringify({ current_password: current, new_password: newPass, confirm_password: confirm }) });
                 if (res.success) { await showToast('رمز عبور با موفقیت تغییر کرد!'); changePasswordForm.reset(); }
@@ -560,7 +521,7 @@ if (document.getElementById('ticketForm')) {
         if (!name || !email || !subject || !message) { msgDiv.textContent = 'لطفاً همه فیلدهای ضروری را پر کنید.'; msgDiv.className = 'form-message error'; return; }
         const res = await apiFetch('/api/ticket', { method: 'POST', body: JSON.stringify({ subject, message, priority }) });
         if (res.success) {
-            msgDiv.innerHTML = `✅ تیکت شما با موفقیت ثبت شد.<br>شناسه پیگیری: <strong>${res.ticket_id}</strong><br>برای مشاهده وضعیت به <a href="/customer">پرتال مشتریان</a> مراجعه کنید.`;
+            msgDiv.innerHTML = `✅ تیکت شما با موفقیت ثبت شد.<br>شناسه پیگیری: <strong>${escapeHtml(res.ticket_id)}</strong><br>برای مشاهده وضعیت به <a href="/customer">پرتال مشتریان</a> مراجعه کنید.`;
             msgDiv.className = 'form-message success';
             this.reset();
         } else { msgDiv.textContent = res.error || 'خطا'; msgDiv.className = 'form-message error'; }
@@ -671,7 +632,7 @@ if (window.location.pathname.includes('/customer')) {
                 if (user && user.id) {
                     userDisplay.innerHTML = `
                         <span class="online-dot"></span>
-                        ${user.name} (${user.email})
+                        ${escapeHtml(user.name)} (${escapeHtml(user.email)})
                     `;
                     return user;
                 } else {
@@ -738,7 +699,7 @@ if (window.location.pathname.includes('/customer')) {
                             <div class="ticket-header">
                                 <div class="ticket-header-left">
                                     <span class="ticket-id">${escapeHtml(ticket.ticket_id)}</span>
-                                    <span class="status-badge status-${ticket.status}">${statusIcon} ${statusText}</span>
+                                    <span class="status-badge status-${escapeHtml(ticket.status)}">${statusIcon} ${statusText}</span>
                                     <span class="priority-badge ${priorityClass}">${priorityIcon} ${priorityLabel}</span>
                                 </div>
                                 <span class="ticket-date">
@@ -790,8 +751,8 @@ if (window.location.pathname.includes('/customer')) {
                             </div>
                             ${ticket.status !== 'closed' ? `
                                 <div class="reply-form">
-                                    <textarea id="reply-${ticket.ticket_id}" class="reply-textarea" placeholder="پاسخ شما... (Shift+Enter برای خط جدید، Enter برای ارسال)"></textarea>
-                                    <button class="send-reply-btn" data-ticket-id="${ticket.ticket_id}">
+                                    <textarea id="reply-${escapeHtml(ticket.ticket_id)}" class="reply-textarea" placeholder="پاسخ شما... (Shift+Enter برای خط جدید، Enter برای ارسال)"></textarea>
+                                    <button class="send-reply-btn" data-ticket-id="${escapeHtml(ticket.ticket_id)}">
                                         <svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
                                         ارسال
                                     </button>
@@ -1106,7 +1067,7 @@ function specsTextToJson(text) {
             pollInterval = setInterval(loadContacts, 5000);
         } else if (tab === 'products') {
             loadProducts();
-        }
+        } else if (tab === 'orders') { loadOrders(); }
     }
 
     document.querySelectorAll('.admin-tabs .tab-btn').forEach(btn => {
@@ -1152,11 +1113,11 @@ function specsTextToJson(text) {
                 <div class="ticket-admin-card">
                     <div class="ticket-header">
                         <div class="ticket-meta">
-                            <span class="ticket-id-badge">${t.ticket_id}</span>
+                            <span class="ticket-id-badge">${escapeHtml(t.ticket_id)}</span>
                             <span class="priority-badge ${getPriorityClass(t.priority)}">${getPriorityLabel(t.priority)}</span>
                             <span class="ticket-date">
                                 <svg viewBox="0 0 24 24"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z"/></svg>
-                                ${t.date}
+                                ${escapeHtml(t.date)}
                             </span>
                         </div>
                         <select class="status-select" data-id="${t.id}">
@@ -1187,12 +1148,12 @@ function specsTextToJson(text) {
                                     <div class="reply-author">
                                         <svg viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
                                         ${r.author==='admin' ? 'ادمین' : 'کاربر'}
-                                        <span class="role-badge ${r.author}">${r.author==='admin' ? 'ادمین' : 'کاربر'}</span>
+                                        <span class="role-badge ${escapeHtml(r.author)}">${r.author==='admin' ? 'ادمین' : 'کاربر'}</span>
                                     </div>
                                     <div class="reply-text">${escapeHtml(r.text)}</div>
                                     <div class="reply-date">
                                         <svg viewBox="0 0 24 24"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z"/></svg>
-                                        ${r.date}
+                                        ${escapeHtml(r.date)}
                                     </div>
                                 </div>
                             `).join('')
@@ -1290,7 +1251,7 @@ function specsTextToJson(text) {
                             </span>
                             <span class="msg-date">
                                 <svg viewBox="0 0 24 24"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z"/></svg>
-                                ${m.date}
+                                ${escapeHtml(m.date)}
                             </span>
                         </div>
                         <button class="delete-btn" data-id="${m.id}">
@@ -1320,7 +1281,7 @@ function specsTextToJson(text) {
     async function loadProducts() {
         if (!productsContainer) return;
         try {
-            const products = await fetch('/api/products').then(r => r.json());
+            const products = await apiFetch('/api/products');
             if (productCount) productCount.textContent = products.length;
 
             if (!products.length) {
@@ -1350,10 +1311,10 @@ function specsTextToJson(text) {
                         <tbody>
                             ${products.map(p => `
                                 <tr>
-                                    <td><img src="/images/${p.image}" alt="${escapeHtml(p.name)}"></td>
+                                    <td><img src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}"></td>
                                     <td class="product-name-cell">${escapeHtml(p.name)}</td>
                                     <td>${p.category === 'coffee' ? '☕ قهوه' : '🍰 کیک'}</td>
-                                    <td class="price-cell">${p.price.toLocaleString()} تومان</td>
+                                    <td class="price-cell">${priceOf(p).toLocaleString('fa-IR')} تومان</td>
                                     <td>${p.discount > 0 ? p.discount + '%' : '—'}</td>
                                     <td>
                                         <div class="product-actions">
@@ -1393,13 +1354,13 @@ function specsTextToJson(text) {
         `;
         productForm.reset();
         document.getElementById('prodCategory').value = 'coffee';
-        document.getElementById('prodDiscount').value = '0';
+        document.getElementById('prodDiscount').value = '0'; if(document.getElementById('prodIsSpecial')) document.getElementById('prodIsSpecial').checked=false;
         document.getElementById('productModal').classList.add('show');
     });
 
     async function openEditModal(productId) {
         try {
-            const products = await fetch('/api/products').then(r => r.json());
+            const products = await apiFetch('/api/products');
             const product = products.find(p => p.id == productId);
             if (!product) return;
             editingProductId = productId;
@@ -1416,7 +1377,7 @@ function specsTextToJson(text) {
                     specsTextarea.value = Object.entries(specsObj).map(([k, v]) => `${k}: ${v}`).join('\n');
                 } catch { specsTextarea.value = ''; }
             }
-            document.getElementById('prodDiscount').value = product.discount || 0;
+            document.getElementById('prodDiscount').value = product.discount || 0; if(document.getElementById('prodIsSpecial')) document.getElementById('prodIsSpecial').checked=!!product.is_special;
             productModalTitle.innerHTML = `
                 <svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
                 ویرایش محصول
@@ -1440,6 +1401,8 @@ function specsTextToJson(text) {
         const specsText = document.getElementById('prodSpecsText').value.trim();
         const specsJson = specsTextToJson(specsText);
         formData.append('specs', specsJson);
+        const specialInput = document.getElementById('prodIsSpecial');
+        if (specialInput) formData.append('is_special',String(specialInput.checked));
         formData.append('discount', document.getElementById('prodDiscount').value.trim() || '0');
         const imageFile = document.getElementById('prodImage').files[0];
         if (imageFile) formData.append('image', imageFile);
@@ -1515,9 +1478,11 @@ if (contactForm) {
         const subject = document.getElementById('subject').value.trim();
         const message = document.getElementById('message').value.trim();
         if (!name || !email || !message) { showContactMessage('لطفاً فیلدهای ضروری را پر کنید.', 'error'); return; }
-        const res = await apiFetch('/api/contact', { method: 'POST', body: JSON.stringify({ name, email, subject, message }) });
+        const submit=contactForm.querySelector('button[type=submit]'); if(submit) submit.disabled=true;
+        try { const res = await apiFetch('/api/contact', { method: 'POST', body: JSON.stringify({ name, email, subject, message }) });
         if (res.success) { showContactMessage('✅ پیام شما با موفقیت ارسال شد.', 'success'); contactForm.reset(); }
         else showContactMessage(res.error || 'خطا', 'error');
+        } catch { showContactMessage('خطا در ارتباط با سرور؛ دوباره تلاش کنید.', 'error'); } finally {if(submit) submit.disabled=false;}
     });
 }
 function showContactMessage(msg, type) {
@@ -1589,8 +1554,8 @@ async function loadCategoryPage(category, containerId) {
     if (!container) return;
 
     try {
-        const products = await apiFetch('/api/products');
-        const filtered = products.filter(p => p.category === category);
+        const products = await getCatalog();
+        const filtered = products.filter(p => category === 'all' || p.category === category);
 
         if (!filtered.length) {
             container.innerHTML = '<p style="text-align:center; width:100%; color:#888;">هیچ محصولی در این دسته‌بندی یافت نشد.</p>';
@@ -1600,20 +1565,21 @@ async function loadCategoryPage(category, containerId) {
         container.className = 'category-grid';
         container.innerHTML = filtered.map(p => `
             <a href="/product/${p.id}" class="cozy-card">
-                <img src="/images/${p.image}" alt="${escapeHtml(p.name)}">
+                <img src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}">
                 <div class="card-body">
                     <h3>${escapeHtml(p.name)}</h3>
-                    <span class="category-price">${p.price.toLocaleString()} تومان</span>
+                    <span class="category-price">${priceOf(p).toLocaleString('fa-IR')} تومان</span>
                     <span class="view-btn">مشاهده و خرید</span>
                 </div>
             </a>
         `).join('');
 
     } catch (err) {
-        console.error('Error loading category page:', err);
+        container.textContent='بارگذاری محصولات ناموفق بود. دوباره تلاش کنید.';
     }
 }
 
+if (window.location.pathname === '/products') loadCategoryPage('all','allProductsContainer');
 if (window.location.pathname.includes('/coffee')) {
     loadCategoryPage('coffee', 'coffeeContainer');
 }
@@ -1638,21 +1604,9 @@ chatToggle?.addEventListener('click', function() {
 });
 
 
-// وقتی تب عوض می‌شه
-document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-        btn.classList.add('active');
-        document.getElementById(btn.dataset.tab + 'Tab').classList.add('active');
-
-        if (btn.dataset.tab === 'orders') loadOrders();
-        // بقیه تب‌ها رو هم مثل قبل نگه دار
-    });
-});
-
 async function loadOrders() {
     const container = document.getElementById('ordersContainer');
+    if(!container) return;
     container.innerHTML = '<div class="empty-state"><p>در حال بارگذاری...</p></div>';
 
     try {
@@ -1690,11 +1644,11 @@ async function loadOrders() {
                         ${orders.map(o => `
                             <tr>
                                 <td>${o.id}</td>
-                                <td class="product-name-cell">${o.product_name}</td>
+                                <td class="product-name-cell">${escapeHtml(o.product_name)}</td>
                                 <td class="price-cell">${Number(o.price).toLocaleString('fa-IR')} تومان</td>
-                                <td>${o.user_name}</td>
-                                <td>${o.user_email}</td>
-                                <td>${o.date}</td>
+                                <td>${escapeHtml(o.user_name)}</td>
+                                <td>${escapeHtml(o.user_email)}</td>
+                                <td>${escapeHtml(o.date)}</td>
                                 <td>
                                     <select class="status-select" data-id="${o.id}" onchange="updateOrderStatus(${o.id}, this.value)">
                                         ${['در حال پردازش', 'در حال آماده‌سازی', 'ارسال شده', 'تحویل داده شده', 'لغو شده']
@@ -1712,7 +1666,7 @@ async function loadOrders() {
                 </table>
             </div>`;
     } catch (err) {
-        container.innerHTML = `<div class="empty-state"><p style="color:#e74c3c">${err.message}</p></div>`;
+        container.innerHTML = `<div class="empty-state"><p style="color:#e74c3c">${escapeHtml(err.message)}</p></div>`;
     }
 }
 
@@ -1767,6 +1721,7 @@ async function sendMessage() {
 
         const data = await response.json();
         loading.remove();
+        if (response.status===401) { addMessage('برای گفتگو ابتدا وارد حساب کاربری شوید.','bot'); chatInput.disabled=false;chatSend.disabled=false;return; }
 
         if (data.success) {
             addMessage(data.reply, 'bot');
