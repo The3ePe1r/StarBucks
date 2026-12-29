@@ -19,7 +19,7 @@ def restore(snapshot: Path, include_private: bool) -> dict[str, int]:
     if not snapshot.is_file():
         raise FileNotFoundError('Snapshot missing')
     source = create_engine(URL.create('sqlite', database=f'file:{snapshot.resolve()}?mode=ro', query={'uri':'true'}))
-    tables = list(db.metadata.sorted_tables)
+    tables = [table for table in db.metadata.sorted_tables if table.name != 'product_images']
     with source.connect() as src, app.app_context():
         target = db.engine
         if target.dialect.name not in ('postgresql', 'sqlite'):

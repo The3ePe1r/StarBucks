@@ -1715,7 +1715,7 @@ nav a:hover {
     left: 0;
     width: 100%;
     height: 100%;
-    background-image: url('path/to/your/services-hero.jpg');
+    background-image: url('/images/gallery1.png');
     background-size: cover;
     background-position: center;
     background-attachment: fixed;
@@ -1879,7 +1879,7 @@ nav a:hover {
     left: 0;
     width: 100%;
     height: 100%;
-    background-image: url('path/to/your/contact-hero.jpg');
+    background-image: url('/images/gallery2.png');
     background-size: cover;
     background-position: center;
     background-attachment: fixed;
@@ -3380,3 +3380,15 @@ nav a:hover {
         overflow-x: auto;
     }
 }
+/* Small-screen safeguards for the fixed chat and account tables. */
+#chatWindow { max-width:calc(100vw - 32px); max-height:calc(100dvh - 112px); }
+#chatInput { min-width:0; }
+@media (max-width:768px) {
+  #chatFloat { right:16px !important; bottom:16px !important; }
+  #chatWindow { width: min(380px, calc(100vw - 32px)) !important; }
+  #chatSendBtn { padding-inline:12px !important; }
+  #chatToggleBtn { padding:10px 15px !important; }
+  #buttons { flex-wrap:wrap; justify-content:center; gap:5px; }
+  .account-tab, .account-content, .products-table-wrapper { min-width:0; max-width:100%; }
+}
+.toast { max-width:min(90vw, 520px); text-align:center; overflow-wrap:anywhere; }

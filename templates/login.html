@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ورود / ثبت‌نام | استارباکس</title>
-    <link rel="icon" type="image/png" href="../static/images/image.png">
-    <link rel="stylesheet" href="../static/css/style.css">
+    <link rel="icon" type="image/png" href="/static/images/image.png">
+    <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
 
@@ -13,7 +13,7 @@
   <div class="header-inner">
     <div class="logo">
         <a href="/home">
-            <img src="../static/images/image.png" alt="لوگو استار باکس">
+            <img src="/static/images/image.png" alt="لوگو استار باکس">
         </a>
     </div>
     <div class="search-box">
@@ -39,8 +39,8 @@
                 <form id="loginForm">
                     <p id="loginError" class="login-error" style="color: #e74c3c; text-align: center; margin-bottom: 15px; display: none;"></p>
                     <div class="form-group">
-                        <label for="loginEmail">ایمیل یا نام کاربری</label>
-                        <input type="text" id="loginEmail" placeholder="ایمیل یا نام کاربری" required>
+                        <label for="loginEmail">ایمیل</label>
+                        <input type="email" id="loginEmail" placeholder="ایمیل" required>
                     </div>
                     <div class="form-group">
                         <label for="loginPassword">رمز عبور</label>
@@ -50,7 +50,7 @@
                         <label class="remember-me">
                             <input type="checkbox" id="rememberMe"> مرا به خاطر بسپار
                         </label>
-                        <a href="#">فراموشی رمز عبور؟</a>
+                        <a href="/contact">برای بازیابی رمز با پشتیبانی تماس بگیرید</a>
                     </div>
                     <button type="submit" class="btn auth-button">ورود</button>
                 </form>

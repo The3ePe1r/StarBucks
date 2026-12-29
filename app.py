@@ -1,17 +1,25 @@
-from flask import Flask, request, jsonify, redirect, url_for, flash, send_from_directory, session
+from flask import Flask, request, jsonify, redirect, url_for, flash, send_from_directory, session, send_file, abort, make_response
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.engine import URL
 from flask_login import (
     LoginManager, UserMixin, login_user, login_required, logout_user, current_user
 )
 from werkzeug.security import generate_password_hash, check_password_hash
-from werkzeug.utils import secure_filename
+from werkzeug.exceptions import HTTPException
+from urllib.parse import urlsplit
+from io import BytesIO
+import re
+import json
+from PIL import Image, ImageOps, UnidentifiedImageError
 from datetime import datetime
 import os
 import random
 import string
 import secrets
+import hashlib
+import hmac
+import time
 import openai
 
 app = Flask(__name__, static_folder='static', static_url_path='/static')
@@ -45,10 +53,58 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['REMEMBER_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['SESSION_COOKIE_SECURE'] = bool(os.environ.get('VERCEL'))
+app.config['REMEMBER_COOKIE_SECURE'] = bool(os.environ.get('VERCEL'))
+app.config['REMEMBER_COOKIE_SAMESITE'] = 'Lax'
+app.config['MAX_CONTENT_LENGTH'] = 4 * 1024 * 1024
 
 db = SQLAlchemy(app)
 login_manager = LoginManager(app)
 login_manager.login_view = '/login'  # type: ignore
+
+@login_manager.unauthorized_handler
+def unauthorized():
+    if request.path.startswith('/api/'):
+        return jsonify(success=False, error='ابتدا وارد حساب کاربری شوید.'), 401
+    return redirect('/login')
+
+@app.before_request
+def validate_api_request():
+    if not request.path.startswith('/api/') or request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
+        return None
+    origin = request.headers.get('Origin')
+    if request.headers.get('Sec-Fetch-Site') == 'cross-site' or (origin and urlsplit(origin).netloc.lower() != request.host.lower()):
+        return jsonify(success=False, error='درخواست نامعتبر است.'), 403
+    if request.is_json and request.get_data(cache=True) and not isinstance(request.get_json(silent=True), dict):
+        return jsonify(success=False, error='داده‌های درخواست نامعتبر است.'), 400
+
+@app.errorhandler(HTTPException)
+def handle_http_error(error):
+    if request.path.startswith('/api/'):
+        messages = {400:'درخواست نامعتبر است.', 404:'مورد موردنظر پیدا نشد.', 405:'روش درخواست نامعتبر است.', 413:'حجم فایل بیش از حد مجاز است.'}
+        return jsonify(success=False, error=messages.get(error.code, 'خطایی رخ داد.')), error.code
+    return error
+
+@app.errorhandler(SQLAlchemyError)
+def handle_database_error(error):
+    db.session.rollback()
+    app.logger.error('Database operation failed: %s', type(error).__name__)
+    return jsonify(success=False,error='خطای موقت پایگاه داده. دوباره تلاش کنید.'), 503
+
+def json_body():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+def field_text(data, key, default='', strip=True):
+    value = data.get(key, default)
+    return (value.strip() if strip else value) if isinstance(value, str) else ''
+
+def valid_email(value):
+    return len(value) <= 120 and bool(re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value))
+
+def final_product_price(product):
+    return max(0, product.price - (product.price * max(0, min(100, product.discount or 0)) // 100))
+
 
 
 # ======================== Agent هوش مصنوعی (GapGPT) ========================
@@ -59,9 +115,11 @@ import os
 @app.route('/api/chat', methods=['POST'])
 @login_required
 def api_chat():
-    data = request.get_json()
-    user_message = data.get('message', '').strip()
+    data = json_body()
+    user_message = field_text(data, 'message', '')
     
+    if len(user_message)>4000:
+        return jsonify(success=False,error='پیام بیش از حد طولانی است.'),400
     if not user_message:
         return jsonify(success=False, error='پیام را وارد کنید.'), 400
     
@@ -71,7 +129,7 @@ def api_chat():
             return jsonify(success=False, error="سرویس هوش مصنوعی هنوز تنظیم نشده است."), 503
         client = openai.OpenAI(
             base_url="https://gapgpt.app/api/v1",  # آدرس API GapGPT
-            api_key=api_key
+            api_key=api_key, timeout=12, max_retries=0
         )
         
         # اطلاعات محصولات
@@ -103,7 +161,8 @@ def api_chat():
         return jsonify(success=True, reply=reply)
         
     except Exception as e:
-        return jsonify(success=False, error=str(e)), 500
+        app.logger.error('Chat service failed: %s',type(e).__name__)
+        return jsonify(success=False,error='پشتیبانی هوشمند موقتاً در دسترس نیست.'),503
 
 
 class User(UserMixin, db.Model):
@@ -149,6 +208,11 @@ class Product(db.Model):
     is_special = db.Column(db.Boolean, default=False)
     discount = db.Column(db.Integer, default=0)
 
+class ProductImage(db.Model):
+    __tablename__ = 'product_images'
+    name = db.Column(db.String(200), primary_key=True)
+    content = db.Column(db.LargeBinary, nullable=False)
+
 class Order(db.Model):
     __tablename__ = 'orders'
     id = db.Column(db.Integer, primary_key=True)
@@ -178,7 +242,8 @@ class ContactMessage(db.Model):
 
 @login_manager.user_loader
 def load_user(user_id):
-    return User.query.get(int(user_id))
+    try: return db.session.get(User,int(user_id))
+    except (ValueError,TypeError): return None
 
 @app.route('/css/<path:filename>')
 def serve_css(filename):
@@ -189,8 +254,15 @@ def serve_js(filename):
     return send_from_directory(os.path.join(app.static_folder, 'JS'), filename) # type: ignore
 
 @app.route('/images/<path:filename>')
+@app.route('/static/images/<path:filename>')
 def serve_images(filename):
-    return send_from_directory(os.path.join(app.static_folder, 'images'), filename) # type: ignore
+    if re.fullmatch(r'upload_[0-9a-f]{32}\.webp', filename):
+        media = db.session.get(ProductImage, filename)
+        if media is None:
+            abort(404)
+        return send_file(BytesIO(media.content), mimetype='image/webp', download_name=filename, max_age=31536000)
+    optimized = {'item3.png':'item3.webp','item4.png':'item4.webp','item7.png':'item7.webp','item8.png':'item8.webp'}
+    return send_from_directory(os.path.join(app.static_folder, 'images'), optimized.get(filename,filename))  # type: ignore
 
 @app.route('/fonts/<path:filename>')
 def serve_fonts(filename):
@@ -215,6 +287,7 @@ def contact_page():
     return send_from_directory(HTML_DIR, 'contact.html')
 
 @app.route('/account')
+@login_required
 def account_page():
     return send_from_directory(HTML_DIR, 'account.html')
 
@@ -223,11 +296,14 @@ def admin_page():
     return send_from_directory(HTML_DIR, 'admin.html')
 
 @app.route('/customer')
+@login_required
 def customer_page():
     return send_from_directory(HTML_DIR, 'customer.html')
 
 @app.route('/product/<int:product_id>')
 def product_detail(product_id):
+    if db.session.get(Product, product_id) is None:
+        return send_from_directory(HTML_DIR, 'not-found.html'), 404
     return send_from_directory(HTML_DIR, 'product.html')
 
 @app.route('/products')
@@ -249,44 +325,53 @@ def signup_page():
 @app.route('/login')
 def login_page():
     if current_user.is_authenticated:
-        logout_user()
-        session.clear()
+        return redirect('/account')
     return send_from_directory(HTML_DIR, 'login.html')
 
 
 @app.route('/api/signup', methods=['POST'])
 def api_signup():
-    data = request.get_json()
-    name = data.get('name', '').strip()
-    email = data.get('email', '').strip()
-    password = data.get('password', '')
-    confirm = data.get('confirm_password', '')
+    data = json_body()
+    name = field_text(data, 'name', '')
+    email = field_text(data, 'email', '').lower()
+    password = field_text(data, 'password', strip=False)
+    confirm = field_text(data, 'confirm_password', strip=False)
     if not name or not email or not password:
         return jsonify(success=False, error='لطفاً تمام فیلدها را پر کنید.'), 400
+    if len(name) > 100 or not valid_email(email):
+        return jsonify(success=False, error='نام یا ایمیل نامعتبر است.'), 400
+    if len(password) > 256:
+        return jsonify(success=False, error='رمز عبور بیش از حد طولانی است.'), 400
     if password != confirm:
         return jsonify(success=False, error='رمز عبور و تکرار آن مطابقت ندارند.'), 400
-    if len(password) < 5:
-        return jsonify(success=False, error='رمز عبور باید حداقل ۵ کاراکتر باشد.'), 400
-    if User.query.filter_by(email=email).first():
+    if len(password) < 8:
+        return jsonify(success=False, error='رمز عبور باید حداقل ۸ کاراکتر باشد.'), 400
+    if User.query.filter(db.func.lower(User.email)==email).first():
         return jsonify(success=False, error='این ایمیل قبلاً ثبت شده است.'), 400
     user = User(name=name, email=email, password_hash=generate_password_hash(password))# type: ignore
     db.session.add(user)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(success=False, error='این ایمیل قبلاً ثبت شده است.'), 409
     return jsonify(success=True, message='ثبت‌نام با موفقیت انجام شد.')
 
 @app.route('/api/login', methods=['POST'])
 def api_login():
-    data = request.get_json()
-    email = data.get('email', '').strip()
-    password = data.get('password', '')
-    remember = data.get('remember', False)
-    user = User.query.filter_by(email=email).first()
+    data = json_body()
+    email = field_text(data, 'email', '').lower()
+    password = field_text(data, 'password', strip=False)
+    remember = data.get('remember') is True
+    if not valid_email(email) or not password or len(password) > 256:
+        return jsonify(success=False, error='ایمیل یا رمز عبور اشتباه است.'), 401
+    user = User.query.filter(db.func.lower(User.email)==email).first()
     if user and check_password_hash(user.password_hash, password):
         login_user(user, remember=remember)
         return jsonify(success=True, user={'id': user.id, 'name': user.name, 'email': user.email, 'is_admin': user.is_admin})
     return jsonify(success=False, error='ایمیل یا رمز عبور اشتباه است.'), 401
 
-@app.route('/api/logout')
+@app.route('/api/logout', methods=['POST'])
 @login_required
 def api_logout():
     logout_user()
@@ -295,6 +380,12 @@ def api_logout():
     resp.delete_cookie('session')
     resp.delete_cookie('remember_token')
     return resp
+
+@app.route('/api/session')
+def api_session():
+    if not current_user.is_authenticated:
+        return jsonify(authenticated=False)
+    return jsonify(authenticated=True,id=current_user.id,name=current_user.name)
 
 @app.route('/api/user')
 @login_required
@@ -309,16 +400,18 @@ def api_user():
 @app.route('/api/change_password', methods=['POST'])
 @login_required
 def api_change_password():
-    data = request.get_json()
-    current_password = data.get('current_password', '')
-    new_password = data.get('new_password', '')
-    confirm_password = data.get('confirm_password', '')
+    data = json_body()
+    current_password = field_text(data, 'current_password', strip=False)
+    new_password = field_text(data, 'new_password', strip=False)
+    confirm_password = field_text(data, 'confirm_password', strip=False)
     if not current_password or not new_password:
         return jsonify(success=False, error='همه فیلدها را پر کنید.'), 400
     if new_password != confirm_password:
         return jsonify(success=False, error='رمز عبور جدید و تکرار آن مطابقت ندارند.'), 400
-    if len(new_password) < 5:
-        return jsonify(success=False, error='رمز عبور جدید باید حداقل ۵ کاراکتر باشد.'), 400
+    if len(new_password) > 256 or len(current_password) > 256:
+        return jsonify(success=False,error='رمز عبور نامعتبر است.'), 400
+    if len(new_password) < 8:
+        return jsonify(success=False, error='رمز عبور جدید باید حداقل ۸ کاراکتر باشد.'), 400
     if not check_password_hash(current_user.password_hash, current_password):
         return jsonify(success=False, error='رمز عبور فعلی اشتباه است.'), 400
     current_user.password_hash = generate_password_hash(new_password)
@@ -326,7 +419,7 @@ def api_change_password():
     return jsonify(success=True, message='رمز عبور با موفقیت تغییر کرد.')
 @app.route('/api/products')
 def api_products():
-    products = Product.query.all()
+    products = Product.query.order_by(Product.id).all()
     return jsonify([{
         'id': p.id,
         'name': p.name,
@@ -358,7 +451,7 @@ def api_product_detail(product_id):
         'reviews': [{
             'id': r.id,
             'user_id': r.user_id,
-            'user_name': User.query.get(r.user_id).name, # type: ignore
+            'user_name': (db.session.get(User, r.user_id).name if r.user_id and db.session.get(User, r.user_id) else 'کاربر'),
             'content': r.content,
             'rating': r.rating,
             'date': r.created_at.strftime('%Y/%m/%d')
@@ -393,8 +486,8 @@ def api_admin_orders():
 def api_admin_update_order_status(order_id):
     if (error := admin_required()): return error
     order = Order.query.get_or_404(order_id)
-    data = request.get_json()
-    new_status = data.get('status', '').strip()
+    data = json_body()
+    new_status = field_text(data, 'status', '')
     allowed = ['در حال پردازش', 'در حال آماده‌سازی', 'ارسال شده', 'تحویل داده شده', 'لغو شده']
     if new_status not in allowed:
         return jsonify(success=False, error='وضعیت نامعتبر'), 400
@@ -415,7 +508,7 @@ def api_admin_delete_order(order_id):
 @app.route('/api/add_to_cart', methods=['POST'])
 @login_required
 def api_add_to_cart():
-    data = request.get_json()
+    data = json_body()
     try:
         product_id = int(data.get('product_id'))
     except (TypeError, ValueError):
@@ -423,7 +516,7 @@ def api_add_to_cart():
     product = db.session.get(Product, product_id)
     if product is None:
         return jsonify(success=False, error='محصول پیدا نشد.'), 404
-    order = Order(user_id=current_user.id, product_name=product.name, price=str(product.price)) # type: ignore
+    order = Order(user_id=current_user.id, product_name=product.name, price=str(final_product_price(product))) # type: ignore
     db.session.add(order)
     db.session.commit()
     return jsonify(success=True, message=f'{product.name} به سبد خرید اضافه شد.')
@@ -443,19 +536,21 @@ def api_orders():
 @app.route('/api/clear_cart', methods=['POST'])
 @login_required
 def api_clear_cart():
-    Order.query.filter_by(user_id=current_user.id).delete()
+    Order.query.filter_by(user_id=current_user.id, status='در حال پردازش').delete()
     db.session.commit()
     return jsonify(success=True, message='سبد خرید خالی شد.')
 
 @app.route('/api/add_review/<int:product_id>', methods=['POST'])
 @login_required
 def api_add_review(product_id):
-    data = request.get_json()
-    content = data.get('content', '').strip()
+    data = json_body()
+    content = field_text(data, 'content', '')
     try:
         rating = int(data.get('rating', 5))
     except (TypeError, ValueError):
         return jsonify(success=False, error='امتیاز نامعتبر است.'), 400
+    if len(content) > 4000:
+        return jsonify(success=False,error='نظر بیش از حد طولانی است.'), 400
     if not content:
         return jsonify(success=False, error='لطفاً نظر خود را بنویسید.'), 400
     if not 1 <= rating <= 5:
@@ -480,10 +575,12 @@ def api_delete_own_review(review_id):
 @app.route('/api/ticket', methods=['POST'])
 @login_required
 def api_create_ticket():
-    data = request.get_json()
-    subject = data.get('subject', '').strip()
-    message = data.get('message', '').strip()
-    priority = data.get('priority', 'normal')
+    data = json_body()
+    subject = field_text(data, 'subject', '')
+    message = field_text(data, 'message', '')
+    priority = field_text(data, 'priority', 'normal')
+    if priority not in ('low', 'normal', 'high') or len(subject) > 200 or len(message) > 10000:
+        return jsonify(success=False,error='موضوع، اولویت یا متن تیکت نامعتبر است.'), 400
     if not subject or not message:
         return jsonify(success=False, error='موضوع و شرح تیکت الزامی است.'), 400
     ticket = Ticket(
@@ -533,8 +630,10 @@ def api_add_reply(ticket_id):
     ticket = Ticket.query.filter_by(ticket_id=ticket_id).first_or_404()
     if ticket.user_id != current_user.id:
         return jsonify(success=False, error='دسترسی غیرمجاز.'), 403
-    data = request.get_json()
-    reply_text = data.get('reply_text', '').strip()
+    data = json_body()
+    reply_text = field_text(data, 'reply_text', '')
+    if len(reply_text) > 10000:
+        return jsonify(success=False,error='پاسخ بیش از حد طولانی است.'), 400
     if reply_text:
         reply = TicketReply(ticket_id=ticket.id, author='customer', text=reply_text) # type: ignore
         db.session.add(reply)
@@ -544,11 +643,13 @@ def api_add_reply(ticket_id):
 
 @app.route('/api/contact', methods=['POST'])
 def api_contact():
-    data = request.get_json()
-    name = data.get('name', '').strip()
-    email = data.get('email', '').strip()
-    subject = data.get('subject', '').strip()
-    message = data.get('message', '').strip()
+    data = json_body()
+    name = field_text(data, 'name', '')
+    email = field_text(data, 'email', '').lower()
+    subject = field_text(data, 'subject', '')
+    message = field_text(data, 'message', '')
+    if len(name)>100 or not valid_email(email) or len(subject)>200 or len(message)>10000:
+        return jsonify(success=False,error='اطلاعات تماس نامعتبر یا بیش از حد طولانی است.'), 400
     if not name or not email or not message:
         return jsonify(success=False, error='فیلدهای ضروری را پر کنید.'), 400
     msg = ContactMessage(name=name, email=email, subject=subject or 'بدون موضوع', message=message) # type: ignore
@@ -556,12 +657,53 @@ def api_contact():
     db.session.commit()
     return jsonify(success=True, message='پیام شما با موفقیت ارسال شد.')
 
-ADMIN_PANEL_PASSWORD = '123456'
-UPLOAD_FOLDER = os.path.join(app.static_folder, 'images') # type: ignore
-ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
+def process_image(file):
+    if not file or not file.filename:
+        return None
+    raw = file.stream.read(3 * 1024 * 1024 + 1)
+    if len(raw) > 3 * 1024 * 1024:
+        raise ValueError('حجم تصویر باید کمتر از ۳ مگابایت باشد.')
+    try:
+        with Image.open(BytesIO(raw)) as im:
+            if im.format not in ('PNG','JPEG','GIF','WEBP') or im.width * im.height > 24000000:
+                raise ValueError('نوع یا ابعاد تصویر پشتیبانی نمی‌شود.')
+            img = ImageOps.exif_transpose(im).convert('RGBA' if 'A' in im.getbands() else 'RGB')
+            img.thumbnail((1200,1200))
+            buf = BytesIO(); img.save(buf, format='WEBP', quality=82, method=5)
+            if buf.tell() > 2 * 1024 * 1024:
+                raise ValueError('حجم تصویر پردازش شده بیش از حد است.')
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise ValueError('فایل تصویر معتبر نیست.')
+    name = 'upload_' + secrets.token_hex(16) + '.webp'
+    return ProductImage(name=name,content=buf.getvalue())
 
-def allowed_file(filename):
-    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+def remove_uploaded_image(name):
+    if name and re.fullmatch(r'upload_[0-9a-f]{32}\.webp',name):
+        media=db.session.get(ProductImage,name)
+        if media is not None and not Product.query.filter_by(image=name).first():
+            db.session.delete(media)
+
+def parse_product_form(product=None):
+    defaults = product_to_dict(product) if product else {}
+    def val(k, fallback=''):
+        return request.form.get(k,str(defaults.get(k, fallback) if defaults.get(k, fallback) is not None else fallback)).strip()
+    name, category = val('name'),val('category')
+    if not name or len(name)>100 or category not in ('coffee','cake'):
+        raise ValueError('نام یا دسته‌بندی محصول نامعتبر است.')
+    try:
+        price=int(val('price'));discount=int(val('discount','0'))
+    except ValueError:
+        raise ValueError('قیمت و تخفیف باید عدد باشند.')
+    if not 0<=price<=2147483647 or not 0<=discount<=100:
+        raise ValueError('قیمت یا تخفیف نامعتبر است.')
+    short=val('short_description'); description=val('description'); specs=val('specs')
+    if len(short)>200 or len(description)>30000 or len(specs)>20000:
+        raise ValueError('توضیحات یا مشخصات بیش از حد طولانی است.')
+    if specs:
+        try:
+            if not isinstance(json.loads(specs),dict):raise ValueError()
+        except (ValueError,TypeError):raise ValueError('مشخصات باید JSON معتبر باشد.')
+    return dict(name=name,category=category,price=price,discount=discount,description=description,short_description=short,specs=specs,is_special=val('is_special', 'false').lower()=='true')
 
 def product_to_dict(p):
     return {
@@ -577,24 +719,33 @@ def product_to_dict(p):
         'discount': p.discount
     }
 
+def admin_session_tag():
+    password = os.environ.get('STARBUCKS_ADMIN_PASSWORD','')
+    if not password:
+        return ''
+    return hmac.new(str(app.secret_key).encode(),password.encode(),hashlib.sha256).hexdigest()
+
 def admin_required():
-    if not session.get('admin_authenticated'):
-        return jsonify(success=False, error='دسترسی غیرمجاز'), 403
+    token = admin_session_tag()
+    if not token or not hmac.compare_digest(str(session.get('admin_authenticated','')),token) or not isinstance(session.get('admin_expiry'), (int,float)) or session['admin_expiry'] < time.time():
+        session.pop('admin_authenticated',None); session.pop('admin_expiry',None)
+        return jsonify(success=False,error='نشست مدیریت منقضی شده یا دسترسی غیرمجاز است.'),403
     return None
 
 @app.route('/api/admin/login', methods=['POST'])
 def api_admin_login():
-    data = request.get_json()
-    password = data.get('password', '')
+    data = json_body()
+    password = field_text(data, 'password', strip=False)
     admin_password = os.environ.get("STARBUCKS_ADMIN_PASSWORD")
     if admin_password and isinstance(password, str) and secrets.compare_digest(password, admin_password):
-        session['admin_authenticated'] = True
+        session['admin_authenticated'] = admin_session_tag()
+        session['admin_expiry'] = time.time() + 8*60*60
         return jsonify(success=True, token='session')
     return jsonify(success=False), 401
 
 @app.route('/api/admin/logout', methods=['POST'])
 def api_admin_logout():
-    session.pop('admin_authenticated', None)
+    session.pop('admin_authenticated', None); session.pop('admin_expiry', None)
     return jsonify(success=True)
 
 @app.route('/api/admin/tickets')
@@ -604,8 +755,8 @@ def api_admin_tickets():
     return jsonify([{
         'id': t.id,
         'ticket_id': t.ticket_id,
-        'user_name': User.query.get(t.user_id).name, # type: ignore
-        'user_email': User.query.get(t.user_id).email, # type: ignore
+        'user_name': (db.session.get(User, t.user_id).name if t.user_id and db.session.get(User, t.user_id) else 'کاربر'),
+        'user_email': (db.session.get(User, t.user_id).email if t.user_id and db.session.get(User, t.user_id) else '-'),
         'subject': t.subject,
         'message': t.message,
         'priority': t.priority,
@@ -622,7 +773,7 @@ def api_admin_tickets():
 def api_admin_update_status(ticket_id):
     if (error := admin_required()): return error
     ticket = Ticket.query.get_or_404(ticket_id)
-    new_status = request.get_json().get('status', 'open')
+    new_status = json_body().get('status', 'open')
     if new_status in ('open', 'in-progress', 'closed'):
         ticket.status = new_status
         db.session.commit()
@@ -633,8 +784,10 @@ def api_admin_update_status(ticket_id):
 def api_admin_reply(ticket_id):
     if (error := admin_required()): return error
     ticket = Ticket.query.get_or_404(ticket_id)
-    data = request.get_json()
-    reply_text = data.get('reply_text', '').strip()
+    data = json_body()
+    reply_text = field_text(data, 'reply_text', '')
+    if len(reply_text) > 10000:
+        return jsonify(success=False,error='پاسخ بیش از حد طولانی است.'), 400
     if reply_text:
         reply = TicketReply(ticket_id=ticket.id, author='admin', text=reply_text) # type: ignore
         db.session.add(reply)
@@ -681,100 +834,38 @@ def api_admin_delete_all_contacts():
 @app.route('/api/admin/products', methods=['POST'])
 def api_admin_create_product():
     if (error := admin_required()): return error
-    name = request.form.get('name', '').strip()
-    category = request.form.get('category', '').strip()
-    price_str = request.form.get('price', '').strip()
-    description = request.form.get('description', '').strip()
-    short_description = request.form.get('short_description', '').strip()
-    specs = request.form.get('specs', '').strip()
-    is_special = request.form.get('is_special', 'false').lower() == 'true'
-    discount_str = request.form.get('discount', '0').strip()
-
-    if not name or not category or not price_str:
-        return jsonify(success=False, error='نام، دسته‌بندی و قیمت الزامی هستند.'), 400
     try:
-        price = int(price_str)
-        discount = int(discount_str)
-    except ValueError:
-        return jsonify(success=False, error='قیمت و تخفیف باید عدد باشند.'), 400
-
-    image_filename = ''
-    if 'image' in request.files:
-        file = request.files['image']
-        if file and allowed_file(file.filename):
-            ext = file.filename.rsplit('.', 1)[1].lower() # type: ignore
-            temp_name = f"temp_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}.{ext}"
-            file.save(os.path.join(UPLOAD_FOLDER, temp_name))
-            image_filename = temp_name
-
-    product = Product(
-        name=name, category=category, price=price, # type: ignore
-        description=description, # type: ignore
-        short_description=short_description, # type: ignore
-        specs=specs, # type: ignore
-        image=image_filename, # type: ignore
-        is_special=is_special, discount=discount # type: ignore
-    )
-    db.session.add(product)
-    db.session.commit()
-
-    if image_filename:
-        old_path = os.path.join(UPLOAD_FOLDER, image_filename)
-        ext = image_filename.rsplit('.', 1)[1]
-        new_name = f"product_{product.id}.{ext}"
-        new_path = os.path.join(UPLOAD_FOLDER, new_name)
-        os.rename(old_path, new_path)
-        product.image = new_name
-        db.session.commit()
-
-    return jsonify(success=True, product=product_to_dict(product))
+        fields=parse_product_form()
+        media=process_image(request.files.get('image'))
+    except ValueError as exc:
+        return jsonify(success=False,error=str(exc)),400
+    product=Product(**fields,image=media.name if media else '')
+    if media: db.session.add(media)
+    db.session.add(product); db.session.commit()
+    return jsonify(success=True,product=product_to_dict(product))
 
 @app.route('/api/admin/products/<int:product_id>', methods=['PUT'])
 def api_admin_update_product(product_id):
     if (error := admin_required()): return error
-    product = Product.query.get_or_404(product_id)
-
-    product.name = request.form.get('name', product.name).strip()
-    product.category = request.form.get('category', product.category).strip()
+    product=Product.query.get_or_404(product_id)
     try:
-        product.price = int(request.form.get('price', str(product.price)).strip())
-    except ValueError:
-        pass
-    product.description = request.form.get('description', product.description).strip()
-    product.short_description = request.form.get('short_description', product.short_description).strip()
-    product.specs = request.form.get('specs', product.specs).strip()
-    product.is_special = request.form.get('is_special', 'false').lower() == 'true'
-    try:
-        product.discount = int(request.form.get('discount', str(product.discount)).strip())
-    except ValueError:
-        pass
-
-    if 'image' in request.files:
-        file = request.files['image']
-        if file and allowed_file(file.filename):
-            ext = file.filename.rsplit('.', 1)[1].lower() # type: ignore
-            new_name = f"product_{product.id}.{ext}"
-            old_image = product.image
-            file.save(os.path.join(UPLOAD_FOLDER, new_name))
-            product.image = new_name
-
+        fields=parse_product_form(product)
+        media=process_image(request.files.get('image'))
+    except ValueError as exc:
+        return jsonify(success=False,error=str(exc)),400
+    old_image=product.image
+    for key,value in fields.items(): setattr(product,key,value)
+    if media:
+        db.session.add(media);product.image=media.name
+        db.session.flush();remove_uploaded_image(old_image)
     db.session.commit()
-    if 'old_image' in locals() and old_image and old_image != product.image: # type: ignore
-        old_path = os.path.join(UPLOAD_FOLDER, old_image)
-        if os.path.exists(old_path):
-            os.remove(old_path)
-    return jsonify(success=True, product=product_to_dict(product))
+    return jsonify(success=True,product=product_to_dict(product))
 
 @app.route('/api/admin/products/<int:product_id>', methods=['DELETE'])
 def api_admin_delete_product(product_id):
     if (error := admin_required()): return error
-    product = Product.query.get_or_404(product_id)
-    if product.image:
-        img_path = os.path.join(UPLOAD_FOLDER, product.image)
-        if os.path.exists(img_path):
-            os.remove(img_path)
-    db.session.delete(product)
-    db.session.commit()
+    product=Product.query.get_or_404(product_id);old_image=product.image
+    db.session.delete(product);db.session.flush();remove_uploaded_image(old_image);db.session.commit()
     return jsonify(success=True, message='محصول حذف شد.')
 
 def init_db():
