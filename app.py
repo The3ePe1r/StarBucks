@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify, redirect, url_for, flash, send_from_directory, session
+from flask import Flask, request, jsonify, redirect, url_for, flash, send_from_directory, session, send_file, abort
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import URL
@@ -7,6 +7,10 @@ from flask_login import (
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
+from io import BytesIO
+import re
+import json
+from PIL import Image, ImageOps, UnidentifiedImageError
 from datetime import datetime
 import os
 import random
@@ -149,6 +153,11 @@ class Product(db.Model):
     is_special = db.Column(db.Boolean, default=False)
     discount = db.Column(db.Integer, default=0)
 
+class ProductImage(db.Model):
+    __tablename__ = 'product_images'
+    name = db.Column(db.String(200), primary_key=True)
+    content = db.Column(db.LargeBinary, nullable=False)
+
 class Order(db.Model):
     __tablename__ = 'orders'
     id = db.Column(db.Integer, primary_key=True)
@@ -190,7 +199,13 @@ def serve_js(filename):
 
 @app.route('/images/<path:filename>')
 def serve_images(filename):
-    return send_from_directory(os.path.join(app.static_folder, 'images'), filename) # type: ignore
+    if re.fullmatch(r'upload_[0-9a-f]{32}\.webp', filename):
+        media = db.session.get(ProductImage, filename)
+        if media is None:
+            abort(404)
+        return send_file(BytesIO(media.content), mimetype='image/webp', download_name=filename, max_age=31536000)
+    optimized = {'item3.png':'item3.webp','item4.png':'item4.webp','item7.png':'item7.webp','item8.png':'item8.webp'}
+    return send_from_directory(os.path.join(app.static_folder, 'images'), optimized.get(filename,filename))  # type: ignore
 
 @app.route('/fonts/<path:filename>')
 def serve_fonts(filename):
@@ -249,8 +264,7 @@ def signup_page():
 @app.route('/login')
 def login_page():
     if current_user.is_authenticated:
-        logout_user()
-        session.clear()
+        return redirect('/account')
     return send_from_directory(HTML_DIR, 'login.html')
 
 
@@ -423,7 +437,7 @@ def api_add_to_cart():
     product = db.session.get(Product, product_id)
     if product is None:
         return jsonify(success=False, error='محصول پیدا نشد.'), 404
-    order = Order(user_id=current_user.id, product_name=product.name, price=str(product.price)) # type: ignore
+    order = Order(user_id=current_user.id, product_name=product.name, price=str(max(0, product.price - (product.price * max(0,min(100,product.discount or 0)) // 100)))) # type: ignore
     db.session.add(order)
     db.session.commit()
     return jsonify(success=True, message=f'{product.name} به سبد خرید اضافه شد.')
@@ -443,7 +457,7 @@ def api_orders():
 @app.route('/api/clear_cart', methods=['POST'])
 @login_required
 def api_clear_cart():
-    Order.query.filter_by(user_id=current_user.id).delete()
+    Order.query.filter_by(user_id=current_user.id, status='در حال پردازش').delete()
     db.session.commit()
     return jsonify(success=True, message='سبد خرید خالی شد.')
 
@@ -533,6 +547,8 @@ def api_add_reply(ticket_id):
     ticket = Ticket.query.filter_by(ticket_id=ticket_id).first_or_404()
     if ticket.user_id != current_user.id:
         return jsonify(success=False, error='دسترسی غیرمجاز.'), 403
+    if ticket.status == 'closed':
+        return jsonify(success=False, error='این تیکت بسته شده است.'), 409
     data = request.get_json()
     reply_text = data.get('reply_text', '').strip()
     if reply_text:
@@ -563,6 +579,54 @@ ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
+def process_image(file):
+    if not file or not file.filename:
+        return None
+    raw = file.stream.read(3 * 1024 * 1024 + 1)
+    if len(raw) > 3 * 1024 * 1024:
+        raise ValueError('حجم تصویر باید کمتر از ۳ مگابایت باشد.')
+    try:
+        with Image.open(BytesIO(raw)) as im:
+            if im.format not in ('PNG','JPEG','GIF','WEBP') or im.width * im.height > 24000000:
+                raise ValueError('نوع یا ابعاد تصویر پشتیبانی نمی‌شود.')
+            img = ImageOps.exif_transpose(im).convert('RGBA' if 'A' in im.getbands() else 'RGB')
+            img.thumbnail((1200,1200))
+            buf = BytesIO(); img.save(buf, format='WEBP', quality=82, method=5)
+            if buf.tell() > 2 * 1024 * 1024:
+                raise ValueError('حجم تصویر پردازش شده بیش از حد است.')
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise ValueError('فایل تصویر معتبر نیست.')
+    name = 'upload_' + secrets.token_hex(16) + '.webp'
+    return ProductImage(name=name,content=buf.getvalue())
+
+def remove_uploaded_image(name):
+    if name and re.fullmatch(r'upload_[0-9a-f]{32}\.webp',name):
+        media=db.session.get(ProductImage,name)
+        if media is not None and not Product.query.filter_by(image=name).first():
+            db.session.delete(media)
+
+def parse_product_form(product=None):
+    defaults = product_to_dict(product) if product else {}
+    def val(k, fallback=''):
+        return request.form.get(k,str(defaults.get(k, fallback) if defaults.get(k, fallback) is not None else fallback)).strip()
+    name, category = val('name'),val('category')
+    if not name or len(name)>100 or category not in ('coffee','cake'):
+        raise ValueError('نام یا دسته‌بندی محصول نامعتبر است.')
+    try:
+        price=int(val('price'));discount=int(val('discount','0'))
+    except ValueError:
+        raise ValueError('قیمت و تخفیف باید عدد باشند.')
+    if not 0<=price<=2147483647 or not 0<=discount<=100:
+        raise ValueError('قیمت یا تخفیف نامعتبر است.')
+    short=val('short_description'); description=val('description'); specs=val('specs')
+    if len(short)>200 or len(description)>30000 or len(specs)>20000:
+        raise ValueError('توضیحات یا مشخصات بیش از حد طولانی است.')
+    if specs:
+        try:
+            if not isinstance(json.loads(specs),dict):raise ValueError()
+        except (ValueError,TypeError):raise ValueError('مشخصات باید JSON معتبر باشد.')
+    return dict(name=name,category=category,price=price,discount=discount,description=description,short_description=short,specs=specs,is_special=val('is_special', 'false').lower()=='true')
+
 def product_to_dict(p):
     return {
         'id': p.id,
@@ -592,6 +656,16 @@ def api_admin_login():
         return jsonify(success=True, token='session')
     return jsonify(success=False), 401
 
+@app.route('/api/admin/counts')
+def api_admin_counts():
+    if (error := admin_required()): return error
+    return jsonify(ticket=Ticket.query.count(), message=ContactMessage.query.count(), product=Product.query.count(), order=Order.query.count())
+
+@app.route('/api/admin/session')
+def api_admin_session():
+    if (error := admin_required()): return error
+    return jsonify(success=True)
+
 @app.route('/api/admin/logout', methods=['POST'])
 def api_admin_logout():
     session.pop('admin_authenticated', None)
@@ -604,8 +678,8 @@ def api_admin_tickets():
     return jsonify([{
         'id': t.id,
         'ticket_id': t.ticket_id,
-        'user_name': User.query.get(t.user_id).name, # type: ignore
-        'user_email': User.query.get(t.user_id).email, # type: ignore
+        'user_name': (db.session.get(User,t.user_id).name if t.user_id and db.session.get(User,t.user_id) else 'کاربر حذف‌شده'),
+        'user_email': (db.session.get(User,t.user_id).email if t.user_id and db.session.get(User,t.user_id) else '-'),
         'subject': t.subject,
         'message': t.message,
         'priority': t.priority,
@@ -681,100 +755,38 @@ def api_admin_delete_all_contacts():
 @app.route('/api/admin/products', methods=['POST'])
 def api_admin_create_product():
     if (error := admin_required()): return error
-    name = request.form.get('name', '').strip()
-    category = request.form.get('category', '').strip()
-    price_str = request.form.get('price', '').strip()
-    description = request.form.get('description', '').strip()
-    short_description = request.form.get('short_description', '').strip()
-    specs = request.form.get('specs', '').strip()
-    is_special = request.form.get('is_special', 'false').lower() == 'true'
-    discount_str = request.form.get('discount', '0').strip()
-
-    if not name or not category or not price_str:
-        return jsonify(success=False, error='نام، دسته‌بندی و قیمت الزامی هستند.'), 400
     try:
-        price = int(price_str)
-        discount = int(discount_str)
-    except ValueError:
-        return jsonify(success=False, error='قیمت و تخفیف باید عدد باشند.'), 400
-
-    image_filename = ''
-    if 'image' in request.files:
-        file = request.files['image']
-        if file and allowed_file(file.filename):
-            ext = file.filename.rsplit('.', 1)[1].lower() # type: ignore
-            temp_name = f"temp_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}.{ext}"
-            file.save(os.path.join(UPLOAD_FOLDER, temp_name))
-            image_filename = temp_name
-
-    product = Product(
-        name=name, category=category, price=price, # type: ignore
-        description=description, # type: ignore
-        short_description=short_description, # type: ignore
-        specs=specs, # type: ignore
-        image=image_filename, # type: ignore
-        is_special=is_special, discount=discount # type: ignore
-    )
-    db.session.add(product)
-    db.session.commit()
-
-    if image_filename:
-        old_path = os.path.join(UPLOAD_FOLDER, image_filename)
-        ext = image_filename.rsplit('.', 1)[1]
-        new_name = f"product_{product.id}.{ext}"
-        new_path = os.path.join(UPLOAD_FOLDER, new_name)
-        os.rename(old_path, new_path)
-        product.image = new_name
-        db.session.commit()
-
-    return jsonify(success=True, product=product_to_dict(product))
+        fields=parse_product_form()
+        media=process_image(request.files.get('image'))
+    except ValueError as exc:
+        return jsonify(success=False,error=str(exc)),400
+    product=Product(**fields,image=media.name if media else '')
+    if media: db.session.add(media)
+    db.session.add(product); db.session.commit()
+    return jsonify(success=True,product=product_to_dict(product))
 
 @app.route('/api/admin/products/<int:product_id>', methods=['PUT'])
 def api_admin_update_product(product_id):
     if (error := admin_required()): return error
-    product = Product.query.get_or_404(product_id)
-
-    product.name = request.form.get('name', product.name).strip()
-    product.category = request.form.get('category', product.category).strip()
+    product=Product.query.get_or_404(product_id)
     try:
-        product.price = int(request.form.get('price', str(product.price)).strip())
-    except ValueError:
-        pass
-    product.description = request.form.get('description', product.description).strip()
-    product.short_description = request.form.get('short_description', product.short_description).strip()
-    product.specs = request.form.get('specs', product.specs).strip()
-    product.is_special = request.form.get('is_special', 'false').lower() == 'true'
-    try:
-        product.discount = int(request.form.get('discount', str(product.discount)).strip())
-    except ValueError:
-        pass
-
-    if 'image' in request.files:
-        file = request.files['image']
-        if file and allowed_file(file.filename):
-            ext = file.filename.rsplit('.', 1)[1].lower() # type: ignore
-            new_name = f"product_{product.id}.{ext}"
-            old_image = product.image
-            file.save(os.path.join(UPLOAD_FOLDER, new_name))
-            product.image = new_name
-
+        fields=parse_product_form(product)
+        media=process_image(request.files.get('image'))
+    except ValueError as exc:
+        return jsonify(success=False,error=str(exc)),400
+    old_image=product.image
+    for key,value in fields.items(): setattr(product,key,value)
+    if media:
+        db.session.add(media);product.image=media.name
+        db.session.flush();remove_uploaded_image(old_image)
     db.session.commit()
-    if 'old_image' in locals() and old_image and old_image != product.image: # type: ignore
-        old_path = os.path.join(UPLOAD_FOLDER, old_image)
-        if os.path.exists(old_path):
-            os.remove(old_path)
-    return jsonify(success=True, product=product_to_dict(product))
+    return jsonify(success=True,product=product_to_dict(product))
 
 @app.route('/api/admin/products/<int:product_id>', methods=['DELETE'])
 def api_admin_delete_product(product_id):
     if (error := admin_required()): return error
-    product = Product.query.get_or_404(product_id)
-    if product.image:
-        img_path = os.path.join(UPLOAD_FOLDER, product.image)
-        if os.path.exists(img_path):
-            os.remove(img_path)
-    db.session.delete(product)
-    db.session.commit()
+    product=Product.query.get_or_404(product_id);old_image=product.image
+    db.session.delete(product);db.session.flush();remove_uploaded_image(old_image);db.session.commit()
     return jsonify(success=True, message='محصول حذف شد.')
 
 def init_db():

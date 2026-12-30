@@ -47,17 +47,23 @@ function showConfirmModal(message) {
         const overlay = document.getElementById('confirmModal');
         if (!overlay) return resolve(confirm(message));
         overlay.style.display = 'flex';
+        const previousFocus = document.activeElement;
         const yesBtn = document.getElementById('confirmYes');
         const noBtn = document.getElementById('confirmNo');
         const cleanup = () => {
             overlay.style.display = 'none';
             yesBtn.removeEventListener('click', onYes);
             noBtn.removeEventListener('click', onNo);
+            document.removeEventListener('keydown', onKey);
+            previousFocus?.focus?.({preventScroll:true});
         };
         const onYes = () => { cleanup(); resolve(true); };
         const onNo = () => { cleanup(); resolve(false); };
         yesBtn.addEventListener('click', onYes);
         noBtn.addEventListener('click', onNo);
+        const onKey = e => { if(e.key==='Escape'){e.preventDefault();onNo();} };
+        document.addEventListener('keydown', onKey);
+        noBtn.focus();
     });
 }
 
@@ -91,9 +97,10 @@ function showPasswordPrompt(message) {
             overlay.style.display = 'none';
             submitBtn.removeEventListener('click', onSubmit);
             cancelBtn.removeEventListener('click', onCancel);
+            input.removeEventListener('keydown', onKey);
         };
         const onSubmit = () => {
-            const password = input.value.trim();
+            const password = input.value;
             if (!password) { showToast('لطفاً رمز عبور را وارد کنید').then(() => input.focus()); return; }
             cleanup();
             resolve(password);
@@ -101,6 +108,8 @@ function showPasswordPrompt(message) {
         const onCancel = () => { cleanup(); resolve(null); };
         submitBtn.addEventListener('click', onSubmit);
         cancelBtn.addEventListener('click', onCancel);
+        const onKey = e => { if(e.key==='Enter'){e.preventDefault();onSubmit();} else if(e.key==='Escape'){e.preventDefault();onCancel();} };
+        input.addEventListener('keydown',onKey);
     });
 }
 
@@ -182,7 +191,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             if (cartData.success) {
                                 await showToast('محصول مورد نظر شما با موفقیت به سبد اضافه شد.');
                                 setTimeout(() => {
-                                    window.location.href = '/account';
+                                    window.location.href = '/account#order-history';
                                 }, 1800);
                                 return;
                             }
@@ -407,7 +416,7 @@ if (window.location.pathname.includes('/product/')) {
                     if (data.success) {
                         await showToast(data.message);
                         setTimeout(() => {
-                            window.location.href = '/account';
+                            window.location.href = '/account#order-history';
                         }, 1800);
                     } else {
                         await showToast(data.error || 'خطا در افزودن به سبد');
@@ -432,29 +441,33 @@ if (window.location.pathname.includes('/account')) {
                 const profileName = document.getElementById('profileName');
                 const profileEmail = document.getElementById('profileEmail');
                 if (profileName) profileName.textContent = user.name || 'کاربر';
-                if (profileEmail) profileEmail.textContent = user.email || '';
-            } catch (err) {}
+                if (profileEmail) profileEmail.textContent = user.email || '—';
+            } catch (err) { document.getElementById('profileName').textContent='خطا در دریافت اطلاعات'; showToast('خطا در بارگذاری حساب کاربری'); }
         }
         async function loadOrders() {
             try {
                 const orders = await apiFetch('/api/orders');
                 const tbody = document.getElementById('orderHistoryBody');
                 const noOrdersMsg = document.getElementById('noOrdersMessage');
+                if (!Array.isArray(orders)) throw new Error('پاسخ نامعتبر');
+                document.getElementById('orderLoadError').hidden=true;
+                document.getElementById('clearCartButton').disabled=!orders.some(o=>o.status==='در حال پردازش');
                 if (tbody) {
-                    tbody.innerHTML = orders.map((o, i) => `<tr><td>${i+1}</td><td>${escapeHtml(o.product_name)}</td><td>${escapeHtml(o.date)}</td><td>${escapeHtml(o.price)}</td><td>${escapeHtml(o.status)}</td></tr>`).join('');
+                    tbody.innerHTML = orders.map((o, i) => `<tr><td>${i+1}</td><td>${escapeHtml(o.product_name)}</td><td>${escapeHtml(o.date)}</td><td>${Number(o.price).toLocaleString('fa-IR')} تومان</td><td>${escapeHtml(o.status)}</td></tr>`).join('');
                     if (noOrdersMsg) noOrdersMsg.style.display = orders.length ? 'none' : 'block';
                 }
-            } catch (err) {}
+            } catch (err) { document.getElementById('orderLoadError').hidden=false; document.getElementById('clearCartButton').disabled=true; }
         }
 
         const clearCartBtn = document.getElementById('clearCartButton');
         if (clearCartBtn) {
             clearCartBtn.addEventListener('click', async () => {
-                const sure = await showConfirmModal('سبد خرید پاک شود؟');
+                const sure = await showConfirmModal('فقط اقلام در حال پردازش پاک شوند؟ سفارش‌های دیگر باقی می‌مانند.');
                 if (sure) {
-                    const res = await apiFetch('/api/clear_cart', { method: 'POST' });
+                    clearCartBtn.disabled=true;
+                    try { const res = await apiFetch('/api/clear_cart', { method: 'POST' });
                     showToast(res.message || res.error || 'خطا');
-                    if (res.success) loadOrders();
+                    await loadOrders(); } catch { showToast('خطا در پاک کردن سبد. دوباره تلاش کنید.'); clearCartBtn.disabled=false; }
                 }
             });
         }
@@ -467,9 +480,12 @@ if (window.location.pathname.includes('/account')) {
                 const newPass = document.getElementById('newPassword').value;
                 const confirm = document.getElementById('confirmNewPassword').value;
                 if (!current || !newPass || !confirm) return showToast('همه فیلدها را پر کنید.');
-                const res = await apiFetch('/api/change_password', { method: 'POST', body: JSON.stringify({ current_password: current, new_password: newPass, confirm_password: confirm }) });
+                const submit=changePasswordForm.querySelector('button[type=submit]');
+                if(newPass!==confirm) return showToast('رمز جدید و تکرار آن یکسان نیستند.');
+                submit.disabled=true;
+                try { const res = await apiFetch('/api/change_password', { method: 'POST', body: JSON.stringify({ current_password: current, new_password: newPass, confirm_password: confirm }) });
                 if (res.success) { await showToast('رمز عبور با موفقیت تغییر کرد!'); changePasswordForm.reset(); }
-                else await showToast(res.error || 'خطا');
+                else await showToast(res.error || 'خطا'); } catch {showToast('خطا در ارتباط با سرور');} finally {submit.disabled=false;}
             });
         }
 
@@ -497,15 +513,16 @@ if (window.location.pathname.includes('/account')) {
                 if (tabId) {
                     sidebarLinks.forEach(l => l.classList.remove('active-menu-item'));
                     this.classList.add('active-menu-item');
+                    history.replaceState(null,'','#'+tabId);
                     showTab(tabId);
                 }
             });
         });
 
-        const firstTab = sidebarLinks[0];
-        if (firstTab) firstTab.click();
+        const firstTab = Array.from(sidebarLinks).find(l=>l.dataset.tab===location.hash.slice(1)) || sidebarLinks[0];
+        if(firstTab){sidebarLinks.forEach(l=>l.classList.toggle('active-menu-item',l===firstTab));showTab(firstTab.dataset.tab);}
         else showTab('user-info');
-        loadUserInfo();
+        requestAnimationFrame(()=>window.scrollTo({top:0,behavior:'instant'}));
     });
 }
 
@@ -542,6 +559,7 @@ if (window.location.pathname.includes('/customer')) {
         const closedCount = document.getElementById('closedCount');
 
         let pollInterval = null;
+        let lastTicketData=null, ticketBusy=false, ticketLoading=false;
 
         function stopPolling() {
             if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
@@ -549,7 +567,7 @@ if (window.location.pathname.includes('/customer')) {
 
         function startPolling() {
             stopPolling();
-            pollInterval = setInterval(loadTickets, 5000);
+            pollInterval = setInterval(()=>{if(!ticketBusy && !document.hidden)loadTickets();}, 10000);
         }
 
         function captureReplyDrafts() {
@@ -624,7 +642,7 @@ if (window.location.pathname.includes('/customer')) {
         async function checkUser() {
             try {
                 const response = await fetch('/api/user', { credentials: 'include' });
-                if (response.status === 401) {
+                if (response.status === 401 || response.redirected) {
                     window.location.href = '/login';
                     return null;
                 }
@@ -632,7 +650,7 @@ if (window.location.pathname.includes('/customer')) {
                 if (user && user.id) {
                     userDisplay.innerHTML = `
                         <span class="online-dot"></span>
-                        ${escapeHtml(user.name)} (${escapeHtml(user.email)})
+                        <span>${escapeHtml(user.name)}</span><bdi dir="ltr">${escapeHtml(user.email)}</bdi>
                     `;
                     return user;
                 } else {
@@ -664,16 +682,21 @@ if (window.location.pathname.includes('/customer')) {
         }
 
         async function loadTickets() {
-            if (!container) return;
+            if (!container || ticketLoading) return;
+            ticketLoading=true;
             const replyDrafts = captureReplyDrafts();
             try {
                 const response = await fetch('/api/tickets', { credentials: 'include' });
-                if (response.status === 401) {
+                if (response.status === 401 || response.redirected) {
                     window.location.href = '/login';
                     return;
                 }
                 const tickets = await response.json();
+                if(!Array.isArray(tickets)) throw new Error('پاسخ نامعتبر');
+                const next=JSON.stringify(tickets);
                 updateStats(tickets);
+                if(next===lastTicketData)return;
+                lastTicketData=next;
 
                 if (!tickets || !tickets.length) {
                     container.innerHTML = `
@@ -787,6 +810,7 @@ if (window.location.pathname.includes('/customer')) {
                         const text = ta.value.trim();
                         if (!text) return showToast('پاسخ نمی‌تواند خالی باشد.');
                         
+                        if(ticketBusy)return; ticketBusy=true;
                         this.disabled = true;
                         this.innerHTML = `
                             <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
@@ -809,6 +833,7 @@ if (window.location.pathname.includes('/customer')) {
                             const res = await response.json();
                             if (res.success) {
                                 ta.value = '';
+                                lastTicketData=null;
                                 await loadTickets();
                                 startPolling();
                             } else {
@@ -817,6 +842,7 @@ if (window.location.pathname.includes('/customer')) {
                         } catch (err) {
                          showToast('خطا در ارتباط با سرور');
                         } finally {
+                            ticketBusy=false;
                             this.disabled = false;
                             this.innerHTML = `
                                 <svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
@@ -828,6 +854,8 @@ if (window.location.pathname.includes('/customer')) {
 
             } catch (e) {
                 console.error('Error loading tickets:', e);
+                lastTicketData=null;
+                if(container.querySelector('.ticket-card')){showToast('ارتباط قطع شد؛ تیکت‌ها دوباره بررسی می‌شوند.');return;}
                 container.innerHTML = `
                     <div class="no-ticket">
                         <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
@@ -839,12 +867,14 @@ if (window.location.pathname.includes('/customer')) {
                         </button>
                     </div>
                 `;
-            }
+            } finally {ticketLoading=false;}
         }
 
         if (newTicketBtn) {
             newTicketBtn.addEventListener('click', () => {
                 ticketFormCard.classList.toggle('open');
+                newTicketBtn.setAttribute('aria-expanded',String(ticketFormCard.classList.contains('open')));
+                if(ticketFormCard.classList.contains('open'))document.getElementById('ticketSubject').focus();
                 if (ticketFormCard.classList.contains('open')) {
                     newTicketBtn.innerHTML = `
                         <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
@@ -864,6 +894,7 @@ if (window.location.pathname.includes('/customer')) {
         if (cancelTicketBtn) {
             cancelTicketBtn.addEventListener('click', () => {
                 ticketFormCard.classList.remove('open');
+                newTicketBtn.setAttribute('aria-expanded','false');
                 newTicketBtn.innerHTML = `
                     <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
                     تیکت جدید
@@ -907,9 +938,11 @@ if (window.location.pathname.includes('/customer')) {
                     
                     const res = await response.json();
                     if (res.success) {
-                        showMessage(ticketFormMessage, `✅ تیکت ${res.ticket_id} با موفقیت ثبت شد.`, 'success');
+                        showToast(`تیکت ${res.ticket_id} ثبت شد.`);
+                        lastTicketData=null;
                         newTicketForm.reset();
                         ticketFormCard.classList.remove('open');
+                        newTicketBtn.setAttribute('aria-expanded','false');
                         newTicketBtn.innerHTML = `
                             <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
                             تیکت جدید
@@ -961,33 +994,33 @@ function specsTextToJson(text) {
     if (!window.location.pathname.includes('/admin')) return;
 
     let adminToken = sessionStorage.getItem('adminToken');
-
-    if (!adminToken) {
-        const pass = await showPasswordPrompt('لطفاً رمز عبور مدیریت را وارد کنید:');
-        if (!pass) { window.location.href = '/home'; return; }
-
-        const res = await fetch('/api/admin/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password: pass })
-        });
-        const data = await res.json();
-        if (!data.success || !data.token) {
-            await showToast('رمز اشتباه!');
-            setTimeout(() => {
-                window.location.href = '/home';
-            }, 2000);
-            return;
-        }
-        adminToken = data.token;
-        sessionStorage.setItem('adminToken', adminToken);
+    let validSession=false;
+    if(adminToken){
+        try{const check=await fetch('/api/admin/session',{credentials:'same-origin'});validSession=check.ok;}catch{}
     }
+    let promptText='رمز عبور مدیریت را وارد کنید:';
+    while(!validSession){
+        sessionStorage.removeItem('adminToken');
+        const pass=await showPasswordPrompt(promptText);
+        if(pass===null){location.href='/home';return;}
+        try{
+            const res=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({password:pass})});
+            const data=await res.json();
+            if(res.ok&&data.success&&data.token){adminToken=data.token;sessionStorage.setItem('adminToken',adminToken);validSession=true;}
+            else promptText='رمز عبور نادرست است. دوباره تلاش کنید.';
+        }catch{promptText='ارتباط با سرور برقرار نشد. دوباره تلاش کنید.';}
+    }
+    const adminContainer=document.querySelector('.admin-container');
+    adminContainer.inert=false;
+    adminContainer.removeAttribute('aria-hidden');
+    async function refreshCounts(){try{const r=await fetch('/api/admin/counts',{credentials:'same-origin'});if(!r.ok)return;const data=await r.json();for(const [id,value] of Object.entries(data)){const el=document.getElementById(id+'Count');if(el)el.textContent=Number(value).toLocaleString('fa-IR');}}catch{}}
+    refreshCounts();
 
     async function adminApiFetch(url, options = {}) {
         const headers = { ...options.headers, 'X-Admin-Token': adminToken };
         const res = await fetch(url, {
-            headers: { 'Content-Type': 'application/json', ...headers },
             ...options,
+            headers: { 'Content-Type': 'application/json', ...headers },
             credentials: 'include'
         });
         if (res.status === 403) {
@@ -1043,6 +1076,7 @@ function specsTextToJson(text) {
 
     let pollInterval = null;
     let editingProductId = null;
+    let lastAdminTickets=null,lastAdminMessages=null,adminBusy=false;
 
     function stopPolling() {
         if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
@@ -1060,11 +1094,11 @@ function specsTextToJson(text) {
         if (tab === 'tickets') {
             renderTickets();
             if (!isAnyTextareaFocused()) {
-                pollInterval = setInterval(renderTickets, 5000);
+                pollInterval = setInterval(()=>{if(!adminBusy&&!document.hidden&&!ticketsContainer.contains(document.activeElement))renderTickets();}, 10000);
             }
         } else if (tab === 'messages') {
             loadContacts();
-            pollInterval = setInterval(loadContacts, 5000);
+            pollInterval = setInterval(()=>{if(!document.hidden&&!messagesContainer.contains(document.activeElement))loadContacts();}, 10000);
         } else if (tab === 'products') {
             loadProducts();
         } else if (tab === 'orders') { loadOrders(); }
@@ -1078,6 +1112,7 @@ function specsTextToJson(text) {
             const target = document.getElementById(btn.dataset.tab + 'Tab');
             if (target) target.classList.add('active');
             startPollingForActiveTab();
+            refreshCounts();
         });
     });
 
@@ -1096,6 +1131,10 @@ function specsTextToJson(text) {
         const replyDrafts = captureAdminReplyDrafts();
         try {
             const tickets = await adminApiFetch('/api/admin/tickets');
+            if(!Array.isArray(tickets))throw new Error('پاسخ نامعتبر');
+            const next=JSON.stringify(tickets);
+            if(lastAdminTickets===next)return;
+            lastAdminTickets=next;
             if (ticketCount) ticketCount.textContent = tickets.length;
 
             if (!tickets.length) {
@@ -1173,11 +1212,8 @@ function specsTextToJson(text) {
 
             document.querySelectorAll('.status-select').forEach(select => {
                 select.addEventListener('change', async function() {
-                    await adminApiFetch(`/api/admin/update_status/${this.dataset.id}`, {
-                        method: 'POST',
-                        body: JSON.stringify({ status: this.value })
-                    });
-                    renderTickets();
+                    adminBusy=true;this.disabled=true;
+                    try{ const res=await adminApiFetch(`/api/admin/update_status/${this.dataset.id}`, {method:'POST',body:JSON.stringify({status:this.value})}); if(!res.success)showToast(res.error||'خطا'); }catch{showToast('خطا در تغییر وضعیت');}finally{adminBusy=false;this.disabled=false;lastAdminTickets=null;renderTickets();}
                 });
             });
 
@@ -1191,10 +1227,8 @@ function specsTextToJson(text) {
                     this.disabled = true;
                     this.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm1-13h-2v6l5.25 3.15L17 12.23l-4-2.37V7z"/></svg> در حال ارسال...';
 
-                    await adminApiFetch(`/api/admin/reply/${this.dataset.id}`, {
-                        method: 'POST',
-                        body: JSON.stringify({ reply_text: text })
-                    });
+                    adminBusy=true;
+                    try{const res=await adminApiFetch(`/api/admin/reply/${this.dataset.id}`,{method:'POST',body:JSON.stringify({reply_text:text})});if(res.success){ta.value='';lastAdminTickets=null;}else showToast(res.error||'خطا');}catch{showToast('خطا در ارسال پاسخ');}finally{adminBusy=false;}
                     this.disabled = false;
                     this.innerHTML = '<svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg> ارسال';
                     renderTickets();
@@ -1213,6 +1247,8 @@ function specsTextToJson(text) {
 
         } catch (e) {
             console.error(e);
+            lastAdminTickets=null;
+            if(ticketsContainer.querySelector('.ticket-admin-card'))return;
             ticketsContainer.innerHTML = `
                 <div class="empty-state">
                     <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
@@ -1227,6 +1263,8 @@ function specsTextToJson(text) {
         if (!messagesContainer) return;
         try {
             const messages = await adminApiFetch('/api/admin/contacts');
+            if(!Array.isArray(messages))throw new Error('پاسخ نامعتبر');
+            const next=JSON.stringify(messages);if(next===lastAdminMessages)return;lastAdminMessages=next;
             if (messageCount) messageCount.textContent = messages.length;
 
             if (!messages.length) {
@@ -1274,7 +1312,7 @@ function specsTextToJson(text) {
             });
 
         } catch (e) {
-            console.error(e);
+            console.error(e);lastAdminMessages=null;if(!messagesContainer.querySelector('.message-card')) messagesContainer.innerHTML='<div class="empty-state"><p>بارگذاری پیام‌ها ناموفق بود. دوباره تلاش کنید.</p></div>';
         }
     }
 
@@ -1282,6 +1320,7 @@ function specsTextToJson(text) {
         if (!productsContainer) return;
         try {
             const products = await apiFetch('/api/products');
+            if(!Array.isArray(products))throw new Error('پاسخ نامعتبر');
             if (productCount) productCount.textContent = products.length;
 
             if (!products.length) {
@@ -1311,12 +1350,12 @@ function specsTextToJson(text) {
                         <tbody>
                             ${products.map(p => `
                                 <tr>
-                                    <td><img src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}"></td>
-                                    <td class="product-name-cell">${escapeHtml(p.name)}</td>
-                                    <td>${p.category === 'coffee' ? '☕ قهوه' : '🍰 کیک'}</td>
-                                    <td class="price-cell">${priceOf(p).toLocaleString('fa-IR')} تومان</td>
-                                    <td>${p.discount > 0 ? p.discount + '%' : '—'}</td>
-                                    <td>
+                                    <td data-label="تصویر"><img loading="lazy" src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}"></td>
+                                    <td data-label="نام" class="product-name-cell">${escapeHtml(p.name)}</td>
+                                    <td data-label="دسته">${p.category === 'coffee' ? 'قهوه' : 'کیک'}</td>
+                                    <td data-label="قیمت" class="price-cell">${priceOf(p).toLocaleString('fa-IR')} تومان</td>
+                                    <td data-label="تخفیف">${p.discount > 0 ? p.discount + '%' : '—'}</td>
+                                    <td data-label="عملیات">
                                         <div class="product-actions">
                                             <button class="btn-sm btn-edit" data-id="${p.id}">
                                                 <svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
@@ -1342,7 +1381,7 @@ function specsTextToJson(text) {
             });
 
         } catch (e) {
-            console.error(e);
+            console.error(e);if(!productsContainer.querySelector('table'))productsContainer.innerHTML='<div class="empty-state"><p>بارگذاری محصولات ناموفق بود. دوباره تلاش کنید.</p></div>';
         }
     }
 
@@ -1353,6 +1392,8 @@ function specsTextToJson(text) {
             افزودن محصول جدید
         `;
         productForm.reset();
+        document.getElementById('productId').value='';
+        document.getElementById('productImagePreview').hidden=true;
         document.getElementById('prodCategory').value = 'coffee';
         document.getElementById('prodDiscount').value = '0'; if(document.getElementById('prodIsSpecial')) document.getElementById('prodIsSpecial').checked=false;
         document.getElementById('productModal').classList.add('show');
@@ -1364,6 +1405,8 @@ function specsTextToJson(text) {
             const product = products.find(p => p.id == productId);
             if (!product) return;
             editingProductId = productId;
+            productForm.reset();
+            const preview=document.getElementById('productImagePreview');preview.hidden=!product.image;if(product.image)preview.src=imageUrl(product.image);
             document.getElementById('productId').value = product.id;
             document.getElementById('prodName').value = product.name;
             document.getElementById('prodCategory').value = product.category;
@@ -1405,7 +1448,8 @@ function specsTextToJson(text) {
         if (specialInput) formData.append('is_special',String(specialInput.checked));
         formData.append('discount', document.getElementById('prodDiscount').value.trim() || '0');
         const imageFile = document.getElementById('prodImage').files[0];
-        if (imageFile) formData.append('image', imageFile);
+        if (imageFile) {if(imageFile.size>3*1024*1024)return showToast('حداکثر حجم تصویر ۳ مگابایت است.');formData.append('image', imageFile);}
+        const submit=productForm.querySelector('button[type=submit]'); submit.disabled=true;
 
         const url = editingProductId ? `/api/admin/products/${editingProductId}` : '/api/admin/products';
         const method = editingProductId ? 'PUT' : 'POST';
@@ -1420,28 +1464,26 @@ function specsTextToJson(text) {
             if (data.success) {
                 document.getElementById('productModal').classList.remove('show');
                 loadProducts();
-             showToast(editingProductId ? '✅ محصول با موفقیت ویرایش شد.' : '✅ محصول جدید اضافه شد.');
+             showToast(editingProductId ? 'محصول ویرایش شد.' : 'محصول جدید اضافه شد.');
             } else {
              showToast(data.error || 'خطا');
             }
-        } catch (err) { console.error(err); }
+        } catch (err) { console.error(err);showToast('ذخیره محصول ناموفق بود. دوباره تلاش کنید.'); } finally {submit.disabled=false;}
     });
 
     async function deleteProduct(productId) {
         const sure = await showConfirmModal('آیا از حذف این محصول اطمینان دارید؟');
         if (!sure) return;
         try {
-            await adminApiFetch(`/api/admin/products/${productId}`, { method: 'DELETE' });
-            loadProducts();
-         showToast('✅ محصول حذف شد.');
+            const res=await adminApiFetch(`/api/admin/products/${productId}`, { method: 'DELETE' });
+            if(res.success){loadProducts();showToast('محصول حذف شد.');}else showToast(res.error||'حذف ناموفق بود.');
         } catch (e) { console.error(e); }
     }
 
     if (deleteAllTicketsBtn) {
         deleteAllTicketsBtn.addEventListener('click', async () => {
             if (await showConfirmModal('همه تیکت‌ها حذف شوند؟')) {
-                await adminApiFetch('/api/admin/delete_all', { method: 'POST' });
-                renderTickets();
+                try{const res=await adminApiFetch('/api/admin/delete_all',{method:'POST'});if(res.success){lastAdminTickets=null;renderTickets();}else showToast(res.error||'خطا');}catch{showToast('خطا در حذف تیکت‌ها');}
             }
         });
     }
@@ -1449,8 +1491,7 @@ function specsTextToJson(text) {
     if (deleteAllMessagesBtn) {
         deleteAllMessagesBtn.addEventListener('click', async () => {
             if (await showConfirmModal('همه پیام‌های تماس حذف شوند؟')) {
-                await adminApiFetch('/api/admin/delete_all_contacts', { method: 'POST' });
-                loadContacts();
+                try{const res=await adminApiFetch('/api/admin/delete_all_contacts',{method:'POST'});if(res.success){lastAdminMessages=null;loadContacts();}else showToast(res.error||'خطا');}catch{showToast('خطا در حذف پیام‌ها');}
             }
         });
     }
@@ -1493,61 +1534,7 @@ function showContactMessage(msg, type) {
     }
 }
 
-(function() {
-    const persianDigits = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
 
-    function toPersianNumber(text) {
-        return text.replace(/[0-9]/g, d => persianDigits[d]);
-    }
-
-    function convertTextNode(node) {
-        if (node.nodeType === Node.TEXT_NODE && /\d/.test(node.textContent)) {
-            node.textContent = toPersianNumber(node.textContent);
-        }
-    }
-
-    function convertPlaceholder(el) {
-        if (el.placeholder && /\d/.test(el.placeholder)) {
-            el.placeholder = toPersianNumber(el.placeholder);
-        }
-        if (el.value && /\d/.test(el.value) && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') {
-            el.value = toPersianNumber(el.value);
-        }
-    }
-
-    function walkDOM(root) {
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
-        let node;
-        while (node = walker.nextNode()) {
-            if (node.parentNode && !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(node.parentNode.nodeName)) {
-                convertTextNode(node);
-            }
-        }
-        root.querySelectorAll?.('input, textarea').forEach(el => convertPlaceholder(el));
-    }
-
-    document.addEventListener('DOMContentLoaded', () => {
-        walkDOM(document.body);
-    });
-
-    const observer = new MutationObserver(mutations => {
-        mutations.forEach(mutation => {
-            mutation.addedNodes.forEach(node => {
-                if (node.nodeType === Node.ELEMENT_NODE) {
-                    walkDOM(node);
-                } else if (node.nodeType === Node.TEXT_NODE && /\d/.test(node.textContent)) {
-                    convertTextNode(node);
-                }
-            });
-        });
-    });
-
-    observer.observe(document.documentElement, {
-        childList: true,
-        subtree: true,
-        characterData: false
-    });
-})();
 
 async function loadCategoryPage(category, containerId) {
     const container = document.getElementById(containerId);
@@ -1643,19 +1630,19 @@ async function loadOrders() {
                     <tbody>
                         ${orders.map(o => `
                             <tr>
-                                <td>${o.id}</td>
-                                <td class="product-name-cell">${escapeHtml(o.product_name)}</td>
-                                <td class="price-cell">${Number(o.price).toLocaleString('fa-IR')} تومان</td>
-                                <td>${escapeHtml(o.user_name)}</td>
-                                <td>${escapeHtml(o.user_email)}</td>
-                                <td>${escapeHtml(o.date)}</td>
-                                <td>
+                                <td data-label="ردیف">${o.id}</td>
+                                <td data-label="محصول" class="product-name-cell">${escapeHtml(o.product_name)}</td>
+                                <td data-label="قیمت" class="price-cell">${Number(o.price).toLocaleString('fa-IR')} تومان</td>
+                                <td data-label="کاربر">${escapeHtml(o.user_name)}</td>
+                                <td data-label="ایمیل"><bdi dir="ltr">${escapeHtml(o.user_email)}</bdi></td>
+                                <td data-label="تاریخ">${escapeHtml(o.date)}</td>
+                                <td data-label="وضعیت">
                                     <select class="status-select" data-id="${o.id}" onchange="updateOrderStatus(${o.id}, this.value)">
                                         ${['در حال پردازش', 'در حال آماده‌سازی', 'ارسال شده', 'تحویل داده شده', 'لغو شده']
                                             .map(s => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s}</option>`).join('')}
                                     </select>
                                 </td>
-                                <td>
+                                <td data-label="عملیات">
                                     <div class="product-actions">
                                         <button class="btn-sm btn-delete" onclick="deleteOrder(${o.id})">حذف</button>
                                     </div>
@@ -1678,21 +1665,21 @@ async function updateOrderStatus(id, status) {
             body: JSON.stringify({ status })
         });
         const data = await res.json();
-        if (!data.success) alert(data.error || 'خطا');
+        if (!data.success) showToast(data.error || 'خطا'); else showToast('وضعیت سفارش به‌روز شد.');
     } catch (e) {
-        alert('خطا در به‌روزرسانی وضعیت');
+        showToast('خطا در به‌روزرسانی وضعیت');loadOrders();
     }
 }
 
 async function deleteOrder(id) {
-    if (!confirm('آیا از حذف این سفارش مطمئن هستید؟')) return;
+    if (!(await showConfirmModal('آیا از حذف این سفارش مطمئن هستید؟'))) return;
     try {
         const res = await fetch(`/api/admin/orders/${id}`, { method: 'DELETE' });
         const data = await res.json();
         if (data.success) loadOrders();
-        else alert(data.error || 'خطا');
+        else showToast(data.error || 'خطا');
     } catch (e) {
-        alert('خطا در حذف سفارش');
+        showToast('خطا در حذف سفارش');
     }
 }
 
