@@ -11,16 +11,7 @@
   <body class="store-page">
     {% include "_header.html" %}
     <main class="sb-main">
-      <section class="sb-page-banner sb-menu-heading">
-        <div>
-          <h1>منو</h1>
-          <div class="sb-chips">
-            <a class="sb-chip active" href="/products">همه</a
-            ><a class="sb-chip" href="/coffee">قهوه‌ها</a
-            ><a class="sb-chip" href="/cake">کیک‌ها</a>
-          </div>
-        </div>
-      </section>
+      {% include "_menu.html" %}
       <section class="sb-section sb-menu">
         <div id="allProductsContainer" class="category-grid">
           <p class="sb-loading">در حال بارگذاری منو…</p>

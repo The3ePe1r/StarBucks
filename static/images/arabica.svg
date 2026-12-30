@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 480" fill="#083e33" stroke="#d6b57e" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+<defs>
+<g id="leaf">
+<path d="M0 0Q15-9 22-23Q31-39 47-42Q59-48 73-43Q84-42 97-38Q113-29 122-30Q138-28 160-19Q143-19 131-9Q123 0 111 2Q100 5 88 14Q77 22 58 20Q44 23 32 15Q16 5 0 0Z"/>
+<path d="M-14 3C24-6 55-16 87-17Q136-17 154-19M17-4Q34-12 40-35M32-8Q49-17 58-41M51-12Q66-19 77-39M71-15Q86-22 94-35M92-17Q105-19 111-28M16-4Q26 7 47 17M30-8Q49 12 69 17M48-12Q71 8 86 12M69-15Q84-2 102 3M91-16Q108-7 121-6M111-17L136-14" stroke-width="1"/>
+</g>
+<g id="berry">
+<ellipse rx="15" ry="19"/><path d="M-8 9Q-14-4-5-13M-5 5Q-8-4-3-10M-2 16l2-4 3 3 3-3" stroke-width="1.2"/>
+</g>
+</defs>
+<path d="M-5 487Q114 388 140 270T244 40Q168 148 147 272T1 490Z"/>
+<use href="#leaf" transform="translate(201 105) rotate(-64) scale(.74)"/>
+<use href="#leaf" transform="translate(200 112) rotate(-132) scale(.85)"/>
+<use href="#leaf" transform="translate(200 117) rotate(-15) scale(.94)"/>
+<use href="#leaf" transform="translate(157 207) rotate(-149)"/>
+<use href="#leaf" transform="translate(166 211) rotate(17) scale(1.13)"/>
+<use href="#leaf" transform="translate(120 314) rotate(-116) scale(1.16)"/>
+<use href="#leaf" transform="translate(129 318) rotate(-4) scale(1.23)"/>
+<use href="#leaf" transform="translate(56 411) rotate(-103) scale(.94)"/>
+<use href="#leaf" transform="translate(64 412) rotate(20) scale(1.35)"/>
+<use href="#berry" transform="translate(181 144) rotate(61)"/>
+<use href="#berry" transform="translate(213 143) rotate(-37)"/>
+<use href="#berry" transform="translate(193 165) rotate(-30)"/>
+<use href="#berry" transform="translate(141 225) rotate(23)"/>
+<use href="#berry" transform="translate(166 243) rotate(-45)"/>
+<use href="#berry" transform="translate(139 256) rotate(22)"/>
+<use href="#berry" transform="translate(101 333) rotate(25)"/>
+<use href="#berry" transform="translate(146 342) rotate(-62)"/>
+<use href="#berry" transform="translate(121 358) rotate(-27)"/>
+<use href="#berry" transform="translate(87 361) rotate(35)"/>
+</svg>

@@ -1550,7 +1550,7 @@ async function loadCategoryPage(category, containerId) {
             return;
         }
 
-        container.className = 'category-grid';
+        container.classList.add('category-grid');
         container.innerHTML = filtered.map(menuItem).join('');
 
     } catch (err) {
@@ -1750,6 +1750,8 @@ function setupFeature(products) {
     const start = Math.max(0, products.findIndex(p => p.image === 'item4.png'));
     products = products.slice(start).concat(products.slice(0, start));
     let index = 0;
+    const track = document.createElement('span');
+    track.className = 'slide-track';
     function display(step) {
         index = (index + step + products.length) % products.length;
         const p = products[index];
@@ -1760,7 +1762,13 @@ function setupFeature(products) {
         find('img').alt = p.name;
         find('.sb-btn').textContent = 'مشاهده و سفارش ←';
         find('.sb-btn').href = find('.feature-photo').href = '/product/' + Number(p.id);
-        find('output').textContent = (index+1).toLocaleString('fa-IR') + ' از ' + products.length.toLocaleString('fa-IR');
+        const progress = find('output');
+        progress.replaceChildren(products.length.toLocaleString('fa-IR'), track, (index+1).toLocaleString('fa-IR'));
+        progress.setAttribute('aria-label', (index+1) + ' از ' + products.length);
+        track.style.setProperty('--progress', (index+1)*100/products.length + '%');
+        if (step && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            find('.feature-photo img').animate([{opacity:.55,transform:'scale(1.05)'},{opacity:1,transform:'scale(1)'}],{duration:380,easing:'ease-out'});
+        }
     }
     display(0);
     find('.pager').hidden = products.length < 2;
@@ -1777,4 +1785,22 @@ if (toggle) {
     document.addEventListener('click', e => {
         if (!toggle.contains(e.target)) toggle.setAttribute('aria-expanded', 'false');
     });
+}
+
+const menuView = document.querySelector('.view-switch');
+if (menuView) {
+    const grid = document.querySelector('.category-grid');
+    function selectView(view) {
+        grid.classList.toggle('menu-list', view === 'list');
+        for (const button of menuView.children) {
+            button.setAttribute('aria-pressed', String(button.dataset.view === view));
+        }
+    }
+    selectView(sessionStorage.getItem('menuView') || 'grid');
+    for (const button of menuView.children) {
+        button.onclick = () => {
+            selectView(button.dataset.view);
+            sessionStorage.setItem('menuView', button.dataset.view);
+        };
+    }
 }

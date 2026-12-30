@@ -1,0 +1,18 @@
+<section class="sb-page-banner sb-menu-heading">
+  <div>
+    <h1>{{ {"/products":"منوی کافه", "/coffee":"قهوه و نوشیدنی", "/cake":"کیک و دسر"}[request.path] }}</h1>
+    <div class="sb-chips">
+      {% for path, label in [('/products','همه'),('/coffee','قهوه‌ها'),('/cake','کیک‌ها')] %}
+      <a href="{{ path }}" class="sb-chip{% if path == request.path %} active{% endif %}" {% if path == request.path %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </div>
+    <div class="view-switch" role="group" aria-label="چیدمان منو">
+      <button data-view="grid" aria-label="نمای تصویری" aria-pressed="true">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 2h6v6H2zM12 2h6v6h-6zM2 12h6v6H2zM12 12h6v6h-6z"/></svg>
+      </button>
+      <button data-view="list" aria-label="نمای فهرستی" aria-pressed="false">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M1 4h12M1 10h12M1 16h12M16 4h3M16 10h3M16 16h3"/></svg>
+      </button>
+    </div>
+  </div>
+</section>

@@ -61,6 +61,12 @@ const { chromium } = require("playwright");
         }
         await p.goto("/" + n);
         await shot(n.replace("/", ""));
+        if (n === "products") {
+          await p.click('[data-view="list"]');
+          await p.waitForSelector(".menu-list .item");
+          await shot("list");
+          await p.click('[data-view="grid"]');
+        }
         if (n === "admin") {
           await p.fill("#passwordInput", "localtest");
           await p.click("#passwordSubmit");
