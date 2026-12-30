@@ -19,16 +19,24 @@ async function apiFetch(url, options = {}) {
 }
 
 function imageUrl(name) {
-    name = ({'item3.png':'item3.webp','item4.png':'item4.webp','item7.png':'item7.webp','item8.png':'item8.webp'})[name] || name;
+    if (/^item[1-8]\.png$/.test(name)) name = name.replace('.png', '.webp');
     return typeof name === 'string' && /^[a-zA-Z0-9_.-]+$/.test(name) && !name.includes('..') ? '/images/' + encodeURIComponent(name) : '/images/image.png';
 }
 function priceOf(product) {
     const price=Number(product.price)||0, discount=Math.max(0,Math.min(100,Number(product.discount)||0));
     return Math.max(0,price-Math.floor(price*discount/100));
 }
+let userRequest;
+function getSession() {
+    return userRequest ??= apiFetch('/api/session').catch(error => {
+        userRequest = null;
+        throw error;
+    });
+}
+
 let catalogPromise;
 function getCatalog() {
-    if (!catalogPromise) catalogPromise=apiFetch('/api/products').then(data=>{
+    if (!catalogPromise) catalogPromise=apiFetch('/api/catalog').then(data=>{
         if (!Array.isArray(data)) throw new Error(data?.error||'خطا در بارگذاری محصولات');
         return data;
     }).catch(error=>{catalogPromise=null;throw error;});
@@ -133,7 +141,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const link = document.getElementById('loginStatusLink');
         if (!link) return;
         try {
-            const user = await apiFetch('/api/session');
+            const user = await getSession();
             if (user.id) { link.textContent = 'حساب کاربری'; link.href = '/account'; } else { link.textContent = 'ورود / ثبت‌نام'; link.href = '/login'; }
         } catch { link.textContent = 'ورود / ثبت‌نام'; link.href = '/login'; }
     }
@@ -244,7 +252,14 @@ const searchInput = document.getElementById('searchInput');
 const searchResultsContainer = document.getElementById('searchResults');
 if (searchInput && searchResultsContainer) {
     let productsCache = [];
-    getCatalog().then(data => { productsCache=data; if (searchInput.value.trim()) searchInput.dispatchEvent(new Event('input')); }).catch(()=>{searchResultsContainer.textContent='بارگذاری محصولات ناموفق بود.';});
+    searchInput.addEventListener('focus', () => {
+        getCatalog().then(data => {
+            productsCache = data;
+            if (document.activeElement === searchInput && searchInput.value.trim()) {
+                searchInput.dispatchEvent(new Event('input'));
+            }
+        }).catch(() => { searchResultsContainer.textContent = 'بارگذاری محصولات ناموفق بود.'; });
+    });
     searchInput.addEventListener('input', () => {
         const term = searchInput.value.trim().toLowerCase();
         if (!term) { searchResultsContainer.innerHTML = ''; searchResultsContainer.style.display = 'none'; return; }
@@ -270,11 +285,13 @@ if (window.location.pathname.includes('/product/')) {
         const productId = match ? match[1] : null;
         if (!productId) return;
 
-        let currentUserId = null;
-        try { const user = await apiFetch('/api/session'); currentUserId = user.id || null; } catch (e) {}
-
         try {
-            const product = await apiFetch('/api/product/' + productId); if(!product || !product.id) throw new Error(product?.error || 'محصول پیدا نشد');
+            const [product, viewer] = await Promise.all([
+                apiFetch('/api/product/' + productId),
+                getSession().catch(() => ({}))
+            ]);
+            const currentUserId = viewer.id || null;
+            if(!product || !product.id) throw new Error(product?.error || 'محصول پیدا نشد');
 
             document.getElementById('productName').textContent = product.name;
             document.getElementById('productDetailName').textContent = product.name;
@@ -438,7 +455,8 @@ if (window.location.pathname.includes('/account')) {
     document.addEventListener('DOMContentLoaded', async function() {
         async function loadUserInfo() {
             try {
-                const user = await apiFetch('/api/user');
+                const user = await getSession();
+                if (!user.id) { location.href='/login'; return; }
                 const profileName = document.getElementById('profileName');
                 const profileEmail = document.getElementById('profileEmail');
                 if (profileName) profileName.textContent = user.name || 'کاربر';
@@ -642,12 +660,7 @@ if (window.location.pathname.includes('/customer')) {
 
         async function checkUser() {
             try {
-                const response = await fetch('/api/user', { credentials: 'include' });
-                if (response.status === 401 || response.redirected) {
-                    window.location.href = '/login';
-                    return null;
-                }
-                const user = await response.json();
+                const user = await getSession();
                 if (user && user.id) {
                     userDisplay.innerHTML = `
                         <span class="online-dot"></span>
@@ -1756,7 +1769,7 @@ function setupFeature(products) {
         index = (index + step + products.length) % products.length;
         const p = products[index];
         find('h1').textContent = p.name;
-        find('p').textContent = p.short_description || p.description?.split('\n')[0] || '';
+        find('p').textContent = p.short_description || '';
         find('strong').textContent = priceOf(p).toLocaleString('fa-IR') + ' تومان';
         find('img').src = imageUrl(p.image);
         find('img').alt = p.name;

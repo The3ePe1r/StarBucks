@@ -2,6 +2,7 @@ from flask import Flask, request, jsonify, redirect, url_for, flash, send_from_d
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import URL
+from sqlalchemy.orm import selectinload
 from flask_login import (
     LoginManager, UserMixin, login_user, login_required, logout_user, current_user
 )
@@ -10,13 +11,11 @@ from werkzeug.utils import secure_filename
 from io import BytesIO
 import re
 import json
-from PIL import Image, ImageOps, UnidentifiedImageError
 from datetime import datetime
 import os
 import random
 import string
 import secrets
-import openai
 
 app = Flask(__name__, static_folder='static', static_url_path='/static')
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', secrets.token_urlsafe(32))
@@ -39,9 +38,14 @@ else:
     )
 app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 if isinstance(database_url, str) and database_url.startswith("postgresql+"):
-    from sqlalchemy.pool import NullPool
     app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
-        "poolclass": NullPool,
+        # Keep a small number of Supabase pooler connections per warm worker.
+        "pool_size": 2,
+        "max_overflow": 2,
+        "pool_timeout": 5,
+        "pool_pre_ping": True,
+        "pool_recycle": 240,
+        "pool_use_lifo": True,
         "connect_args": {"connect_timeout": 10, "prepare_threshold": None},
         "execution_options": {"schema_translate_map": {None: "starbucks"}},
     }
@@ -57,9 +61,6 @@ login_manager.login_view = '/login'  # type: ignore
 
 # ======================== Agent هوش مصنوعی (GapGPT) ========================
 
-import openai
-import os
-
 @app.route('/api/chat', methods=['POST'])
 @login_required
 def api_chat():
@@ -73,6 +74,7 @@ def api_chat():
         api_key = os.environ.get("GAPGPT_API_KEY")
         if not api_key:
             return jsonify(success=False, error="سرویس هوش مصنوعی هنوز تنظیم نشده است."), 503
+        import openai
         client = openai.OpenAI(
             base_url="https://gapgpt.app/api/v1",  # آدرس API GapGPT
             api_key=api_key
@@ -189,6 +191,22 @@ class ContactMessage(db.Model):
 def load_user(user_id):
     return User.query.get(int(user_id))
 
+@app.after_request
+def private_data(response):
+    if request.path.startswith('/api/') and request.endpoint != 'catalog':
+        response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def public_page(template):
+    # Only for static shells. Exclude Flask-Login context and session data.
+    html = app.jinja_env.get_template(template).render(request=request)
+    return html, 200, {
+        'Cache-Control': 'public, max-age=0, must-revalidate',
+        'Vercel-CDN-Cache-Control': 'public, s-maxage=86400',
+    }
+
+
 @app.route('/css/<path:filename>')
 def serve_css(filename):
     return send_from_directory(os.path.join(app.static_folder, 'css'), filename) # type: ignore
@@ -218,15 +236,15 @@ def index():
 
 @app.route('/home')
 def home():
-    return render_template('home.html')
+    return public_page('home.html')
 
 @app.route('/about')
 def about():
-    return render_template('about.html')
+    return public_page('about.html')
 
 @app.route('/contact')
 def contact_page():
-    return render_template('contact.html')
+    return public_page('contact.html')
 
 @app.route('/account')
 def account_page():
@@ -242,23 +260,23 @@ def customer_page():
 
 @app.route('/product/<int:product_id>')
 def product_detail(product_id):
-    return render_template('product.html')
+    return public_page('product.html')
 
 @app.route('/products')
 def products_page():
-    return render_template('products.html')
+    return public_page('products.html')
 
 @app.route('/coffee')
 def coffee_page():
-    return render_template('coffee.html')
+    return public_page('coffee.html')
 
 @app.route('/cake')
 def cake_page():
-    return render_template('cake.html')
+    return public_page('cake.html')
 
 @app.route('/signup')
 def signup_page():
-    return render_template('signup.html')
+    return public_page('signup.html')
 
 @app.route('/login')
 def login_page():
@@ -310,8 +328,9 @@ def api_logout():
     return resp
 
 @app.route('/api/user')
-@login_required
 def api_user():
+    if not current_user.is_authenticated:
+        return jsonify({}), 401
     return jsonify({
         'id': current_user.id,
         'name': current_user.name,
@@ -337,6 +356,19 @@ def api_change_password():
     current_user.password_hash = generate_password_hash(new_password)
     db.session.commit()
     return jsonify(success=True, message='رمز عبور با موفقیت تغییر کرد.')
+@app.get('/api/catalog')
+def catalog():
+    # Browsing only. Admin, product detail and checkout read current prices.
+    rows = db.session.execute(db.select(
+        Product.id, Product.name, Product.category, Product.price, Product.image,
+        Product.short_description, Product.is_special, Product.discount
+    ).order_by(Product.id)).mappings()
+    response = jsonify([dict(row) for row in rows])
+    response.headers['Cache-Control'] = 'public, max-age=5'
+    response.headers['Vercel-CDN-Cache-Control'] = 'public, s-maxage=30, stale-while-revalidate=30'
+    return response
+
+
 @app.route('/api/products')
 def api_products():
     products = Product.query.all()
@@ -356,7 +388,10 @@ def api_products():
 @app.route('/api/product/<int:product_id>')
 def api_product_detail(product_id):
     product = Product.query.get_or_404(product_id)
-    reviews = Review.query.filter_by(product_id=product_id).order_by(Review.created_at.desc()).all()
+    reviews = (db.session.query(Review, User.name)
+               .outerjoin(User, Review.user_id == User.id)
+               .filter(Review.product_id == product_id)
+               .order_by(Review.created_at.desc()).all())
     return jsonify({
         'id': product.id,
         'name': product.name,
@@ -371,11 +406,11 @@ def api_product_detail(product_id):
         'reviews': [{
             'id': r.id,
             'user_id': r.user_id,
-            'user_name': User.query.get(r.user_id).name, # type: ignore
+            'user_name': name or 'کاربر حذف‌شده',
             'content': r.content,
             'rating': r.rating,
             'date': r.created_at.strftime('%Y/%m/%d')
-        } for r in reviews]
+        } for r, name in reviews]
     })
 
 
@@ -386,18 +421,19 @@ def api_product_detail(product_id):
 @app.route('/api/admin/orders')
 def api_admin_orders():
     if (error := admin_required()): return error
-    orders = Order.query.order_by(Order.created_at.desc()).all()
+    orders = (db.session.query(Order, User.name, User.email)
+              .outerjoin(User, Order.user_id == User.id)
+              .order_by(Order.created_at.desc()).all())
     result = []
-    for o in orders:
-        user = User.query.get(o.user_id)
+    for o, name, email in orders:
         result.append({
             'id': o.id,
             'product_name': o.product_name,
             'price': o.price,
             'status': o.status,
             'date': o.created_at.strftime('%Y/%m/%d %H:%M'),
-            'user_name': user.name if user else 'حذف‌شده',
-            'user_email': user.email if user else '-'
+            'user_name': name or 'حذف‌شده',
+            'user_email': email or '-'
         })
     return jsonify(result)
 
@@ -519,12 +555,12 @@ def api_create_ticket():
 def api_tickets():
     search = request.args.get('search', '').strip()
     if '@' in search:
-        tickets = Ticket.query.filter_by(user_id=current_user.id).order_by(Ticket.created_at.desc()).all()
+        tickets = Ticket.query.options(selectinload(Ticket.replies)).filter_by(user_id=current_user.id).order_by(Ticket.created_at.desc()).all()
     elif search:
         ticket = Ticket.query.filter_by(ticket_id=search.upper()).first()
         tickets = [ticket] if ticket and ticket.user_id == current_user.id else []
     else:
-        tickets = Ticket.query.filter_by(user_id=current_user.id).order_by(Ticket.created_at.desc()).all()
+        tickets = Ticket.query.options(selectinload(Ticket.replies)).filter_by(user_id=current_user.id).order_by(Ticket.created_at.desc()).all()
     return jsonify([{
         'id': t.id,
         'ticket_id': t.ticket_id,
@@ -579,6 +615,7 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 def process_image(file):
+    from PIL import Image, ImageOps, UnidentifiedImageError
     if not file or not file.filename:
         return None
     raw = file.stream.read(3 * 1024 * 1024 + 1)
@@ -658,7 +695,14 @@ def api_admin_login():
 @app.route('/api/admin/counts')
 def api_admin_counts():
     if (error := admin_required()): return error
-    return jsonify(ticket=Ticket.query.count(), message=ContactMessage.query.count(), product=Product.query.count(), order=Order.query.count())
+    def count(model):
+        return db.select(db.func.count()).select_from(model).scalar_subquery()
+
+    totals = db.session.execute(db.select(
+        count(Ticket).label('ticket'), count(ContactMessage).label('message'),
+        count(Product).label('product'), count(Order).label('order')
+    )).mappings().one()
+    return jsonify(dict(totals))
 
 @app.route('/api/admin/session')
 def api_admin_session():
@@ -673,12 +717,15 @@ def api_admin_logout():
 @app.route('/api/admin/tickets')
 def api_admin_tickets():
     if (error := admin_required()): return error
-    tickets = Ticket.query.order_by(Ticket.created_at.desc()).all()
+    tickets = (db.session.query(Ticket, User.name, User.email)
+               .outerjoin(User, Ticket.user_id == User.id)
+               .options(selectinload(Ticket.replies))
+               .order_by(Ticket.created_at.desc()).all())
     return jsonify([{
         'id': t.id,
         'ticket_id': t.ticket_id,
-        'user_name': (db.session.get(User,t.user_id).name if t.user_id and db.session.get(User,t.user_id) else 'کاربر حذف‌شده'),
-        'user_email': (db.session.get(User,t.user_id).email if t.user_id and db.session.get(User,t.user_id) else '-'),
+        'user_name': (name or 'کاربر حذف‌شده'),
+        'user_email': (email or '-'),
         'subject': t.subject,
         'message': t.message,
         'priority': t.priority,
@@ -689,7 +736,7 @@ def api_admin_tickets():
             'text': r.text,
             'date': r.created_at.strftime('%Y/%m/%d %H:%M')
         } for r in t.replies]
-    } for t in tickets])
+    } for t, name, email in tickets])
 
 @app.route('/api/admin/update_status/<int:ticket_id>', methods=['POST'])
 def api_admin_update_status(ticket_id):

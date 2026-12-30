@@ -1,15 +1,20 @@
 {
   "version": 2,
   "builds": [
-    {
-      "src": "api/index.py",
-      "use": "@vercel/python"
-    }
+    { "src": "api/index.py", "use": "@vercel/python" },
+    { "src": "static/css/*.css", "use": "@vercel/static" },
+    { "src": "static/JS/*.js", "use": "@vercel/static" },
+    { "src": "static/fonts/*.woff2", "use": "@vercel/static" },
+    { "src": "static/images/*.{webp,svg,jpg}", "use": "@vercel/static" },
+    { "src": "static/images/{image,user,gallery*}.png", "use": "@vercel/static" }
   ],
   "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "api/index.py"
-    }
+    { "src": "/css/(.*\\.css)", "dest": "/static/css/$1" },
+    { "src": "/js/(.*\\.js)", "dest": "/static/JS/$1" },
+    { "src": "/fonts/(.*\\.woff2)", "dest": "/static/fonts/$1" },
+    { "src": "/images/(item[1-8])\\.(png|webp)", "dest": "/static/images/$1.webp" },
+    { "src": "/images/((?:image|user|gallery[1-4])\\.png|arabica\\.svg|product_9\\.jpg)", "dest": "/static/images/$1" },
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "dest": "api/index.py" }
   ]
 }
