@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify, redirect, url_for, flash, send_from_directory, session, send_file, abort
+from flask import Flask, request, jsonify, redirect, url_for, flash, send_from_directory, session, send_file, abort, render_template
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import URL
@@ -211,7 +211,6 @@ def serve_images(filename):
 def serve_fonts(filename):
     return send_from_directory(os.path.join(app.static_folder, 'fonts'), filename) # type: ignore
 
-HTML_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
 
 @app.route('/')
 def index():
@@ -219,53 +218,53 @@ def index():
 
 @app.route('/home')
 def home():
-    return send_from_directory(HTML_DIR, 'home.html')
+    return render_template('home.html')
 
 @app.route('/about')
 def about():
-    return send_from_directory(HTML_DIR, 'about.html')
+    return render_template('about.html')
 
 @app.route('/contact')
 def contact_page():
-    return send_from_directory(HTML_DIR, 'contact.html')
+    return render_template('contact.html')
 
 @app.route('/account')
 def account_page():
-    return send_from_directory(HTML_DIR, 'account.html')
+    return render_template('account.html')
 
 @app.route('/admin')
 def admin_page():
-    return send_from_directory(HTML_DIR, 'admin.html')
+    return render_template('admin.html')
 
 @app.route('/customer')
 def customer_page():
-    return send_from_directory(HTML_DIR, 'customer.html')
+    return render_template('customer.html')
 
 @app.route('/product/<int:product_id>')
 def product_detail(product_id):
-    return send_from_directory(HTML_DIR, 'product.html')
+    return render_template('product.html')
 
 @app.route('/products')
 def products_page():
-    return send_from_directory(HTML_DIR, 'products.html')
+    return render_template('products.html')
 
 @app.route('/coffee')
 def coffee_page():
-    return send_from_directory(HTML_DIR, 'coffee.html')
+    return render_template('coffee.html')
 
 @app.route('/cake')
 def cake_page():
-    return send_from_directory(HTML_DIR, 'cake.html')
+    return render_template('cake.html')
 
 @app.route('/signup')
 def signup_page():
-    return send_from_directory(HTML_DIR, 'signup.html')
+    return render_template('signup.html')
 
 @app.route('/login')
 def login_page():
     if current_user.is_authenticated:
         return redirect('/account')
-    return send_from_directory(HTML_DIR, 'login.html')
+    return render_template('login.html')
 
 
 @app.route('/api/signup', methods=['POST'])

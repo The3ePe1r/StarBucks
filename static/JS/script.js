@@ -46,12 +46,12 @@ function showConfirmModal(message) {
         if (msgEl) msgEl.textContent = message;
         const overlay = document.getElementById('confirmModal');
         if (!overlay) return resolve(confirm(message));
-        overlay.style.display = 'flex';
+        overlay.classList.add('show');
         const previousFocus = document.activeElement;
         const yesBtn = document.getElementById('confirmYes');
         const noBtn = document.getElementById('confirmNo');
         const cleanup = () => {
-            overlay.style.display = 'none';
+            overlay.classList.remove('show');
             yesBtn.removeEventListener('click', onYes);
             noBtn.removeEventListener('click', onNo);
             document.removeEventListener('keydown', onKey);
@@ -87,14 +87,14 @@ function showPasswordPrompt(message) {
         if (msgEl) msgEl.textContent = message;
         const overlay = document.getElementById('passwordModal');
         if (!overlay) return resolve(prompt(message));
-        overlay.style.display = 'flex';
+        overlay.classList.add('show');
         const input = document.getElementById('passwordInput');
         input.value = '';
         input.focus();
         const submitBtn = document.getElementById('passwordSubmit');
         const cancelBtn = document.getElementById('passwordCancel');
         const cleanup = () => {
-            overlay.style.display = 'none';
+            overlay.classList.remove('show');
             submitBtn.removeEventListener('click', onSubmit);
             cancelBtn.removeEventListener('click', onCancel);
             input.removeEventListener('keydown', onKey);
@@ -224,17 +224,18 @@ async function loadHomeProducts() {
     if (!superSellContainer) return;
     try {
         const data = await getCatalog();
-        const specials = data.filter(p => p.is_special || Number(p.discount)>0).slice(0,4);
-        function card(p, css) { return `<a href="/product/${Number(p.id)}" class="${css}"><img loading="lazy" src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}"><div class="sb-card-body"><h3>${escapeHtml(p.name)}</h3><div class="sb-card-bottom"><span class="sb-card-price">${priceOf(p).toLocaleString('fa-IR')} تومان</span><span class="sb-card-cta" aria-hidden="true">←</span></div></div></a>`; }
-        superSellContainer.innerHTML = specials.length ? specials.map((p,i)=>card(p,i===0?'super-sell-item-1':i===specials.length-1?'super-sell-item-2':'super-sell-item')).join(''):'<p>در حال حاضر محصول ویژه‌ای موجود نیست.</p>';
+        const specials = data.filter(p => p.is_special || Number(p.discount)>0);
+        const slides = specials.length ? specials : data;
+        if(slides.length) setupFeature(slides);
+        superSellContainer.innerHTML = specials.length ? specials.slice(0,4).map(menuItem).join(''):'<p>در حال حاضر محصول ویژه‌ای موجود نیست.</p>';
         document.querySelectorAll('[data-home-category]').forEach(container => {
             container.querySelectorAll('.item, .home-catalog-message, .sb-loading').forEach(el=>el.remove());
             const products=data.filter(p=>p.category===container.dataset.homeCategory).slice(0,4);
-            container.insertAdjacentHTML('beforeend',products.length?products.map(p=>card(p,'item')).join(''):'<p class="home-catalog-message">محصولی موجود نیست.</p>');
+            container.insertAdjacentHTML('beforeend',products.length?products.map(menuItem).join(''):'<p class="home-catalog-message">محصولی موجود نیست.</p>');
         });
     } catch (error) {
         superSellContainer.innerHTML='<p>بارگذاری محصولات ناموفق بود. لطفاً صفحه را دوباره باز کنید.</p>';
-        document.querySelectorAll('[data-home-category] .item').forEach(el=>el.remove());
+        document.querySelectorAll('[data-home-category]').forEach(el=>el.textContent='بارگذاری منو ناموفق بود.');
     }
 }
 if (window.location.pathname === '/home') loadHomeProducts();
@@ -346,7 +347,7 @@ if (window.location.pathname.includes('/product/')) {
                     <div class="review db-review">
                         <div class="review-author"><img src="/images/user.png" alt="کاربر"><span>${escapeHtml(r.user_name)}</span></div>
                         <div class="review-content"><p>${escapeHtml(r.content)}</p><span class="review-date">${escapeHtml(r.date)}</span></div>
-                        ${r.user_id === currentUserId ? `<button class="delete-own-review-btn" data-review-id="${r.id}" style="background:#e74c3c; color:white; border:none; padding:5px 10px; border-radius:6px; cursor:pointer; margin-top:5px;">🗑️ حذف</button>` : ''}
+                        ${r.user_id === currentUserId ? `<button class="delete-own-review-btn" data-review-id="${r.id}" style="background:#e74c3c; color:white; border:none; padding:5px 10px; border-radius:6px; cursor:pointer; margin-top:5px;">حذف</button>` : ''}
                     </div>
                 `).join('');
 
@@ -538,7 +539,7 @@ if (document.getElementById('ticketForm')) {
         if (!name || !email || !subject || !message) { msgDiv.textContent = 'لطفاً همه فیلدهای ضروری را پر کنید.'; msgDiv.className = 'form-message error'; return; }
         const res = await apiFetch('/api/ticket', { method: 'POST', body: JSON.stringify({ subject, message, priority }) });
         if (res.success) {
-            msgDiv.innerHTML = `✅ تیکت شما با موفقیت ثبت شد.<br>شناسه پیگیری: <strong>${escapeHtml(res.ticket_id)}</strong><br>برای مشاهده وضعیت به <a href="/customer">پرتال مشتریان</a> مراجعه کنید.`;
+            msgDiv.innerHTML = `تیکت شما با موفقیت ثبت شد.<br>شناسه پیگیری: <strong>${escapeHtml(res.ticket_id)}</strong><br>برای مشاهده وضعیت به <a href="/customer">پرتال مشتریان</a> مراجعه کنید.`;
             msgDiv.className = 'form-message success';
             this.reset();
         } else { msgDiv.textContent = res.error || 'خطا'; msgDiv.className = 'form-message error'; }
@@ -1210,7 +1211,7 @@ function specsTextToJson(text) {
 
             restoreAdminReplyDrafts(replyDrafts);
 
-            document.querySelectorAll('.status-select').forEach(select => {
+            ticketsContainer.querySelectorAll('.status-select').forEach(select => {
                 select.addEventListener('change', async function() {
                     adminBusy=true;this.disabled=true;
                     try{ const res=await adminApiFetch(`/api/admin/update_status/${this.dataset.id}`, {method:'POST',body:JSON.stringify({status:this.value})}); if(!res.success)showToast(res.error||'خطا'); }catch{showToast('خطا در تغییر وضعیت');}finally{adminBusy=false;this.disabled=false;lastAdminTickets=null;renderTickets();}
@@ -1373,10 +1374,10 @@ function specsTextToJson(text) {
                 </div>
             `;
 
-            document.querySelectorAll('.btn-edit').forEach(btn => {
+            productsContainer.querySelectorAll('.btn-edit').forEach(btn => {
                 btn.addEventListener('click', () => openEditModal(btn.dataset.id));
             });
-            document.querySelectorAll('.btn-delete').forEach(btn => {
+            productsContainer.querySelectorAll('.btn-delete').forEach(btn => {
                 btn.addEventListener('click', () => deleteProduct(btn.dataset.id));
             });
 
@@ -1521,7 +1522,7 @@ if (contactForm) {
         if (!name || !email || !message) { showContactMessage('لطفاً فیلدهای ضروری را پر کنید.', 'error'); return; }
         const submit=contactForm.querySelector('button[type=submit]'); if(submit) submit.disabled=true;
         try { const res = await apiFetch('/api/contact', { method: 'POST', body: JSON.stringify({ name, email, subject, message }) });
-        if (res.success) { showContactMessage('✅ پیام شما با موفقیت ارسال شد.', 'success'); contactForm.reset(); }
+        if (res.success) { showContactMessage('پیام شما با موفقیت ارسال شد.', 'success'); contactForm.reset(); }
         else showContactMessage(res.error || 'خطا', 'error');
         } catch { showContactMessage('خطا در ارتباط با سرور؛ دوباره تلاش کنید.', 'error'); } finally {if(submit) submit.disabled=false;}
     });
@@ -1550,16 +1551,7 @@ async function loadCategoryPage(category, containerId) {
         }
 
         container.className = 'category-grid';
-        container.innerHTML = filtered.map(p => `
-            <a href="/product/${p.id}" class="cozy-card">
-                <img src="${imageUrl(p.image)}" alt="${escapeHtml(p.name)}">
-                <div class="card-body">
-                    <h3>${escapeHtml(p.name)}</h3>
-                    <span class="category-price">${priceOf(p).toLocaleString('fa-IR')} تومان</span>
-                    <span class="view-btn" aria-hidden="true">←</span>
-                </div>
-            </a>
-        `).join('');
+        container.innerHTML = filtered.map(menuItem).join('');
 
     } catch (err) {
         container.textContent='بارگذاری محصولات ناموفق بود. دوباره تلاش کنید.';
@@ -1697,7 +1689,7 @@ async function sendMessage() {
     chatInput.disabled = true;
     chatSend.disabled = true;
 
-    const loading = addMessage('⏳ در حال تایپ...', 'bot');
+    const loading = addMessage('در حال تایپ...', 'bot');
 
     try {
         const response = await fetch('/api/chat', {
@@ -1713,11 +1705,11 @@ async function sendMessage() {
         if (data.success) {
             addMessage(data.reply, 'bot');
         } else {
-            addMessage('❌ ' + data.error, 'bot');
+            addMessage(data.error, 'bot');
         }
     } catch (err) {
         loading.remove();
-        addMessage('❌ خطا در ارتباط با سرور', 'bot');
+        addMessage('خطا در ارتباط با سرور', 'bot');
     }
 
     chatInput.disabled = false;
@@ -1727,21 +1719,7 @@ async function sendMessage() {
 
 function addMessage(text, sender) {
     const div = document.createElement('div');
-    div.style.cssText = `
-        background: ${sender === 'user' ? '#1E3A34' : 'white'};
-        color: ${sender === 'user' ? 'white' : '#333'};
-        padding: 12px 16px;
-        border-radius: 14px;
-        max-width: 85%;
-        margin-bottom: 12px;
-        ${sender === 'user' ? 'margin-right: auto;' : 'border-right: 3px solid #1E3A34;'}
-        box-shadow: 0 2px 8px rgba(0,0,0,0.04);
-        word-wrap: break-word;
-        white-space: pre-wrap;
-        font-size: 14px;
-        line-height: 1.7;
-        align-self: ${sender === 'user' ? 'flex-end' : 'flex-start'};
-    `;
+    div.className = sender === 'user' ? 'chat-line mine' : 'chat-line';
     div.textContent = text;
     chatMessages.appendChild(div);
     chatMessages.scrollTop = chatMessages.scrollHeight;
@@ -1755,3 +1733,48 @@ chatInput?.addEventListener('keydown', function(e) {
         sendMessage();
     }
 });
+
+function menuItem(p) {
+    return `<a class="item" href="/product/${Number(p.id)}">
+        <figure><img loading="lazy" src="${imageUrl(p.image)}" alt="">
+        ${Number(p.discount)>0 ? `<b class="offer">${Number(p.discount).toLocaleString("fa-IR")}٪</b>` : ""}</figure>
+        <h3>${escapeHtml(p.name)}</h3>
+        <span>${priceOf(p).toLocaleString('fa-IR')} تومان</span>
+        <i aria-hidden="true">←</i></a>`;
+}
+
+function setupFeature(products) {
+    const section = document.querySelector('.feature');
+    const find = selector => section.querySelector(selector);
+    const buttons = section.querySelectorAll('button');
+    const start = Math.max(0, products.findIndex(p => p.image === 'item4.png'));
+    products = products.slice(start).concat(products.slice(0, start));
+    let index = 0;
+    function display(step) {
+        index = (index + step + products.length) % products.length;
+        const p = products[index];
+        find('h1').textContent = p.name;
+        find('p').textContent = p.short_description || p.description?.split('\n')[0] || '';
+        find('strong').textContent = priceOf(p).toLocaleString('fa-IR') + ' تومان';
+        find('img').src = imageUrl(p.image);
+        find('img').alt = p.name;
+        find('.sb-btn').textContent = 'مشاهده و سفارش ←';
+        find('.sb-btn').href = find('.feature-photo').href = '/product/' + Number(p.id);
+        find('output').textContent = (index+1).toLocaleString('fa-IR') + ' از ' + products.length.toLocaleString('fa-IR');
+    }
+    display(0);
+    find('.pager').hidden = products.length < 2;
+    buttons[0].onclick = () => display(-1);
+    buttons[1].onclick = () => display(1);
+}
+
+const toggle = document.querySelector('.toggle');
+if (toggle) {
+    toggle.onclick = () => toggle.setAttribute('aria-expanded', toggle.getAttribute('aria-expanded') !== 'true');
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') toggle.setAttribute('aria-expanded', 'false');
+    });
+    document.addEventListener('click', e => {
+        if (!toggle.contains(e.target)) toggle.setAttribute('aria-expanded', 'false');
+    });
+}

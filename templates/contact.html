@@ -1,1 +1,56 @@
-<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#073b32"><link rel="icon" href="/images/image.png"><link rel="stylesheet" href="/css/visual.css"><title>تماس با ما | StarBucks</title></head><body class="store-page "><header id="header" class="sb-header"><div class="sb-header-inner"><a href="/home" class="sb-brand"><img src="/images/image.png" alt="استارباکس"><span><b>STARBUCKS</b></span></a><nav class="sb-nav" aria-label="منوی اصلی"><a href="/home">خانه</a><a href="/products">منو</a><a href="/coffee">قهوه‌ها</a><a href="/cake">چیزکیک</a><a href="/about">درباره ما</a><a href="/contact" aria-current="page">تماس</a></nav><div class="sb-head-actions"><a id="loginStatusLink" href="/login" class="sb-account">ورود / ثبت‌نام</a></div><div class="sb-search"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><input id="searchInput" type="search" placeholder="جست‌وجو در منو…" aria-label="جست‌وجوی محصولات" autocomplete="off"><div id="searchResults" class="search-results"></div></div></div></header><main class="sb-main"><div class="sb-contact-heading"><h1>تماس با ما</h1></div><section class="sb-contact-grid"><div class="sb-contact-aside"><h2>پیگیری سفارش</h2><p>برای پیگیری سفارش و مشکلات حساب، تیکت خود را در پرتال مشتریان ثبت کنید.</p><a class="sb-btn sb-btn-light" href="/customer">پشتیبانی مشتریان ←</a></div><form id="contactForm" class="sb-form sb-form-card"><h2>ارسال پیام</h2><div class="sb-form-row"><div><label for="name">نام</label><input id="name" required maxlength="100"></div><div><label for="email">ایمیل</label><input type="email" id="email" required maxlength="120" dir="ltr"></div></div><label for="subject">موضوع</label><input id="subject" maxlength="200"><label for="message">پیام شما</label><textarea id="message" required rows="6"></textarea><button type="submit" class="sb-btn sb-btn-dark">ارسال پیام ←</button><p id="formMessage" class="form-message" role="status"></p></form></section></main><footer class="sb-footer"><div class="sb-foot-inner"><div><a class="sb-brand sb-brand-light" href="/home"><img src="/images/image.png" alt="استارباکس"><span><b>STARBUCKS</b></span></a></div><div><h3>منوی فروشگاه</h3><a href="/coffee">قهوه‌ها</a><a href="/cake">کیک‌ها</a><a href="/products">همه محصولات</a></div><div><h3>خدمات مشتریان</h3><a href="/account">حساب من</a><a href="/customer">پشتیبانی و تیکت</a><a href="/contact">ارتباط با ما</a></div><div><h3>استارباکس</h3><a href="/about">درباره فروشگاه</a><a href="/admin">مدیریت فروشگاه</a></div></div><div class="sb-foot-bottom"><span>© ۲۰۲۶ StarBucks</span></div></footer><script src="/js/script.js" defer></script></body></html>
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#073b32" />
+    <link rel="icon" href="/images/image.png" />
+    <link rel="stylesheet" href="/css/visual.css" />
+    <title>تماس با ما | StarBucks</title>
+  </head>
+  <body class="store-page">
+    {% include "_header.html" %}
+    <main class="sb-main">
+      <div class="sb-contact-heading"><h1>تماس با ما</h1></div>
+      <section class="sb-contact-grid">
+        <div class="sb-contact-aside">
+          <h2>پیگیری سفارش</h2>
+          <p>
+            برای پیگیری سفارش و مشکلات حساب، تیکت خود را در پرتال مشتریان ثبت
+            کنید.
+          </p>
+          <a class="sb-btn sb-btn-light" href="/customer">پشتیبانی مشتریان ←</a>
+        </div>
+        <form id="contactForm" class="sb-form sb-form-card">
+          <h2>ارسال پیام</h2>
+          <div class="sb-form-row">
+            <div>
+              <label for="name">نام</label
+              ><input id="name" required maxlength="100" />
+            </div>
+            <div>
+              <label for="email">ایمیل</label
+              ><input
+                type="email"
+                id="email"
+                required
+                maxlength="120"
+                dir="ltr"
+              />
+            </div>
+          </div>
+          <label for="subject">موضوع</label
+          ><input id="subject" maxlength="200" /><label for="message"
+            >پیام شما</label
+          ><textarea id="message" required rows="6"></textarea
+          ><button type="submit" class="sb-btn sb-btn-dark">
+            ارسال پیام ←
+          </button>
+          <p id="formMessage" class="form-message" role="status"></p>
+        </form>
+      </section>
+    </main>
+    {% include "_footer.html" %}
+    <script src="/js/script.js" defer></script>
+  </body>
+</html>

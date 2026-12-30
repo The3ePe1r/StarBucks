@@ -1,1 +1,73 @@
-<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#073b32"><link rel="icon" href="/images/image.png"><link rel="stylesheet" href="/css/visual.css"><title>جزئیات محصول | StarBucks</title></head><body class="store-page "><header id="header" class="sb-header"><div class="sb-header-inner"><a href="/home" class="sb-brand"><img src="/images/image.png" alt="استارباکس"><span><b>STARBUCKS</b></span></a><nav class="sb-nav" aria-label="منوی اصلی"><a href="/home">خانه</a><a href="/products" aria-current="page">منو</a><a href="/coffee">قهوه‌ها</a><a href="/cake">چیزکیک</a><a href="/about">درباره ما</a><a href="/contact">تماس</a></nav><div class="sb-head-actions"><a id="loginStatusLink" href="/login" class="sb-account">ورود / ثبت‌نام</a></div><div class="sb-search"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><input id="searchInput" type="search" placeholder="جست‌وجو در منو…" aria-label="جست‌وجوی محصولات" autocomplete="off"><div id="searchResults" class="search-results"></div></div></div></header><main class="sb-main"><a class="sb-back" href="/products">بازگشت به منو →</a><section class="sb-product-detail"><div class="sb-product-picture"><img id="productImage" src="/images/loading.svg" alt="تصویر محصول"></div><div class="sb-product-info"><h1 id="productName">در حال بارگذاری…</h1><p id="shortDescription" class="sb-lead"></p><div id="discountBadge" class="sb-discount" style="display:none"><s id="originalPrice"></s><span id="discountPercent"></span></div><div class="sb-current-price"><strong id="productPrice">—</strong><span>تومان</span></div><button type="button" id="buyButton" data-product-id="" class="sb-btn sb-btn-dark sb-buy" disabled>افزودن به سبد خرید <span>←</span></button><div class="sb-product-meta"><a href="/customer">سوال درباره محصول؟</a></div></div></section><section class="sb-section sb-details"><h2 id="productDetailName">جزئیات محصول</h2><nav class="sb-tabs" aria-label="جزئیات"><button class="tab-button active" data-tab="description">توضیحات</button><button class="tab-button" data-tab="specifications">مشخصات</button><button class="tab-button" data-tab="reviews">نظرات</button></nav><div id="description" class="tab-content active"><p id="fullDescription">در حال بارگذاری…</p></div><div id="specifications" class="tab-content"><table id="specsTable"></table></div><div id="reviews" class="tab-content"><div id="reviewsList" class="reviews-list"></div><form id="addReviewForm" class="sb-form"><label for="reviewText">نظر شما</label><textarea id="reviewText" placeholder="نظرت را درباره محصول بنویس…" required></textarea><button type="submit" class="sb-btn sb-btn-dark">ارسال نظر</button></form></div></section></main><footer class="sb-footer"><div class="sb-foot-inner"><div><a class="sb-brand sb-brand-light" href="/home"><img src="/images/image.png" alt="استارباکس"><span><b>STARBUCKS</b></span></a></div><div><h3>منوی فروشگاه</h3><a href="/coffee">قهوه‌ها</a><a href="/cake">کیک‌ها</a><a href="/products">همه محصولات</a></div><div><h3>خدمات مشتریان</h3><a href="/account">حساب من</a><a href="/customer">پشتیبانی و تیکت</a><a href="/contact">ارتباط با ما</a></div><div><h3>استارباکس</h3><a href="/about">درباره فروشگاه</a><a href="/admin">مدیریت فروشگاه</a></div></div><div class="sb-foot-bottom"><span>© ۲۰۲۶ StarBucks</span></div></footer><script src="/js/script.js" defer></script></body></html>
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#073b32" />
+    <link rel="icon" href="/images/image.png" />
+    <link rel="stylesheet" href="/css/visual.css" />
+    <title>جزئیات محصول | StarBucks</title>
+  </head>
+  <body class="store-page">
+    {% include "_header.html" %}
+    <main class="sb-main">
+      <a class="sb-back" href="/products">بازگشت به منو →</a>
+      <section class="sb-product-detail">
+        <div class="sb-product-picture">
+          <img id="productImage" src="/images/loading.svg" alt="تصویر محصول" />
+        </div>
+        <div class="sb-product-info">
+          <h1 id="productName">در حال بارگذاری…</h1>
+          <p id="shortDescription" class="sb-lead"></p>
+          <div id="discountBadge" class="sb-discount" style="display: none">
+            <s id="originalPrice"></s><span id="discountPercent"></span>
+          </div>
+          <div class="sb-current-price">
+            <strong id="productPrice">—</strong><span>تومان</span>
+          </div>
+          <button
+            type="button"
+            id="buyButton"
+            data-product-id=""
+            class="sb-btn sb-btn-dark sb-buy"
+            disabled
+          >
+            افزودن به سبد خرید <span>←</span>
+          </button>
+          <div class="sb-product-meta">
+            <a href="/customer">سوال درباره محصول؟</a>
+          </div>
+        </div>
+      </section>
+      <section class="sb-section sb-details">
+        <h2 id="productDetailName">جزئیات محصول</h2>
+        <nav class="sb-tabs" aria-label="جزئیات">
+          <button class="tab-button active" data-tab="description">
+            توضیحات</button
+          ><button class="tab-button" data-tab="specifications">مشخصات</button
+          ><button class="tab-button" data-tab="reviews">نظرات</button>
+        </nav>
+        <div id="description" class="tab-content active">
+          <p id="fullDescription">در حال بارگذاری…</p>
+        </div>
+        <div id="specifications" class="tab-content">
+          <table id="specsTable"></table>
+        </div>
+        <div id="reviews" class="tab-content">
+          <div id="reviewsList" class="reviews-list"></div>
+          <form id="addReviewForm" class="sb-form">
+            <label for="reviewText">نظر شما</label
+            ><textarea
+              id="reviewText"
+              placeholder="نظرت را درباره محصول بنویس…"
+              required
+            ></textarea
+            ><button type="submit" class="sb-btn sb-btn-dark">ارسال نظر</button>
+          </form>
+        </div>
+      </section>
+    </main>
+    {% include "_footer.html" %}
+    <script src="/js/script.js" defer></script>
+  </body>
+</html>
